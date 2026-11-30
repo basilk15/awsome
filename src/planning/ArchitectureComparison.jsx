@@ -1,17 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import styles from '../../styles/Home.module.css';
-import { compareArchitectures } from './architectureComparison.mjs';
+import { compareArchitectures, comparisonServiceLabels } from './architectureComparison.mjs';
 import { summaryFromDocument } from './documentLibrary.mjs';
 
 function collapseLabelWhitespace(label) {
-  // Native option text and accessible names collapse ASCII whitespace.
+  // Native option text collapses ASCII whitespace.
   return label.replace(/[ \t\n\f\r]+/g, ' ').trim();
-}
-
-function formatServiceId(id) {
-  // Use reversible JSON escapes and keep every displayed character visible.
-  return JSON.stringify(id).slice(1, -1)
-    .replace(/[^\x21-\x7e]/g, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
 }
 
 function getPlanLabels(plans) {
@@ -72,11 +66,7 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
   }]);
   const baseline = selection?.document;
   const comparison = useMemo(() => baseline ? compareArchitectures(baseline, current) : null, [baseline, current]);
-  const serviceNameCounts = new Map();
-  for (const { name } of current.nodes) {
-    const label = collapseLabelWhitespace(name);
-    serviceNameCounts.set(label, (serviceNameCounts.get(label) ?? 0) + 1);
-  }
+  const serviceLabels = useMemo(() => comparisonServiceLabels(current.nodes), [current.nodes]);
   const groups = comparison ? [
     ['Added services', comparison.services.added, true],
     ['Removed services', comparison.services.removed],
@@ -140,8 +130,7 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
         <h3>{title} <span>({items.length})</span></h3>
         <ul>{items.map((item) => {
           const target = canShowOnCanvas ? item.after ?? item : null;
-          const targetLabel = target ? collapseLabelWhitespace(target.name) : null;
-          const displayId = serviceNameCounts.get(targetLabel) > 1 ? formatServiceId(target.id) : null;
+          const label = serviceLabels.get(target?.id);
           const details = item.before ? <dl className={styles.comparisonItemValues}>
             <div><dt>Before</dt><dd><ItemDetails item={item.before} other={item.after} serviceCatalog={serviceCatalog} /></dd></div>
             <div><dt>After</dt><dd><ItemDetails item={item.after} other={item.before} serviceCatalog={serviceCatalog} /></dd></div>
@@ -151,10 +140,10 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
             {target ? <div className={styles.comparisonServiceRow}>
               <div className={styles.comparisonServiceDetails}>
                 {details}
-                {displayId ? <small>ID {displayId}</small> : null}
+                {label.visibleId ? <small>ID {label.visibleId}</small> : null}
               </div>
               <button type="button" className={`${styles.secondaryBtn} ${styles.comparisonCanvasAction}`}
-                aria-label={`Show on canvas: ${targetLabel}${displayId ? ` (ID ${displayId})` : ''}`}
+                aria-label={label.accessibleName}
                 onClick={() => dismiss(target.id)}>Show on canvas</button>
             </div> : details}
           </li>;
