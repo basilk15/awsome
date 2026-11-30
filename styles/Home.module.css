@@ -409,6 +409,10 @@
 .comparisonGroup ul { display: grid; gap: 6px; margin: 7px 0 0; padding-left: 20px; }
 .comparisonGroup li { white-space: break-spaces; }
 .comparisonItemValues { display: grid; gap: 2px; margin: 0; }
+.comparisonServiceRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.comparisonServiceDetails { flex: 1 1 14rem; min-width: 0; }
+.comparisonServiceDetails small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+.comparisonServiceRow .comparisonCanvasAction { min-height: 32px; padding-inline: 9px; white-space: normal; }
 
 .terraformReview.importDialog { width: min(590px, calc(100% - 44px)); }
 .terraformReview h2 { margin-top: 0; }

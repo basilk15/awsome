@@ -684,7 +684,9 @@ function PlanningWorkspace({ planning }) {
     const pan = panToPlanningNode(node, canvasZoomRef.current, canvas.getBoundingClientRect());
     canvasPanRef.current = pan;
     setCanvasPan(pan);
-    canvas.querySelector(`[data-planning-node-id="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true });
+    const element = [...canvas.querySelectorAll('[data-planning-node-id]')]
+      .find((candidate) => candidate.dataset.planningNodeId === node.id);
+    element?.focus({ preventScroll: true });
   };
 
   const handleDocumentNameKeyDown = (event) => {
@@ -1210,9 +1212,15 @@ function PlanningWorkspace({ planning }) {
       summaries={librarySummaries}
       readSavedArchitecture={readSavedArchitecture}
       serviceCatalog={planningServiceByKey}
-      onClose={() => {
+      onClose={(nodeId) => {
         setComparisonOpen(false);
-        fileActionsTriggerRef.current?.focus();
+        const node = nodes.find(({ id }) => id === nodeId);
+        if (node) {
+          canvasRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          focusPlanningNode(node);
+        } else {
+          fileActionsTriggerRef.current?.focus();
+        }
       }}
     /> : null}
     <div className={styles.planningToolbar}>
