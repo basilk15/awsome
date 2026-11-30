@@ -1,3 +1,29 @@
+function formatServiceId(id) {
+  // Keep ID text reversible and escape the action label's closing delimiter.
+  return JSON.stringify(id).slice(1, -1)
+    .replace(/[^\x21-\x7e]|\)/g, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+
+export function comparisonServiceLabels(nodes) {
+  const nameCounts = new Map();
+  const normalizedNames = new Map();
+  for (const { id, name } of nodes) {
+    const label = name.replace(/[\p{White_Space}\uFEFF]+/gu, ' ').trim();
+    normalizedNames.set(id, label);
+    nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+  }
+
+  const labels = new Map();
+  for (const [id, name] of normalizedNames) {
+    const escapedId = formatServiceId(id);
+    labels.set(id, {
+      accessibleName: `Show on canvas (ID ${escapedId}): ${name}`,
+      visibleId: nameCounts.get(name) > 1 ? escapedId : null
+    });
+  }
+  return labels;
+}
+
 function describeTopology({ nodes, edges }) {
   const services = nodes.map(({ id, name, serviceKey }) => ({ id, name, serviceKey }));
   const namesById = new Map(services.map(({ id, name }) => [id, name]));

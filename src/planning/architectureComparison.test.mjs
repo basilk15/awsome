@@ -4,6 +4,33 @@ import test from 'node:test';
 const service = (id, name, serviceKey = 'lambda') => ({ id, name, serviceKey });
 const connection = (id, source, target, label) => ({ id, source, target, label });
 
+test('labels canvas actions uniquely despite Unicode whitespace and ID-like names', async () => {
+  const { comparisonServiceLabels } = await import('./architectureComparison.mjs');
+  const labels = comparisonServiceLabels([
+    service('foo', 'Shared worker'),
+    service('bar', 'Shared\u00a0worker'),
+    service('literal', 'Shared worker (ID foo)'),
+    service('name', 'Shared worker (ID bar): Shared worker'),
+    service('name): Shared worker (ID bar', 'Shared worker'),
+    service('space id', 'Another worker'),
+    service('space  id', 'Another worker'),
+    service('space\\u0020id', 'Another worker')
+  ]);
+
+  assert.deepEqual(labels.get('foo'), { accessibleName: 'Show on canvas (ID foo): Shared worker', visibleId: 'foo' });
+  assert.deepEqual(labels.get('bar'), { accessibleName: 'Show on canvas (ID bar): Shared worker', visibleId: 'bar' });
+  assert.deepEqual(labels.get('literal'), {
+    accessibleName: 'Show on canvas (ID literal): Shared worker (ID foo)',
+    visibleId: null
+  });
+  assert.equal(labels.get('name): Shared worker (ID bar').accessibleName,
+    'Show on canvas (ID name\\u0029:\\u0020Shared\\u0020worker\\u0020(ID\\u0020bar): Shared worker');
+  assert.equal(labels.get('space id').visibleId, 'space\\u0020id');
+  assert.equal(labels.get('space  id').visibleId, 'space\\u0020\\u0020id');
+  assert.equal(labels.get('space\\u0020id').visibleId, 'space\\\\u0020id');
+  assert.equal(new Set([...labels.values()].map(({ accessibleName }) => accessibleName)).size, labels.size);
+});
+
 test('classifies separately created services and connections by ID even when they look identical', async () => {
   const { compareArchitectures } = await import('./architectureComparison.mjs');
   const baseline = {

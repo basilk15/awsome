@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import styles from '../../styles/Home.module.css';
-import { compareArchitectures } from './architectureComparison.mjs';
+import { compareArchitectures, comparisonServiceLabels } from './architectureComparison.mjs';
 import { summaryFromDocument } from './documentLibrary.mjs';
 
 function collapseLabelWhitespace(label) {
@@ -66,10 +66,11 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
   }]);
   const baseline = selection?.document;
   const comparison = useMemo(() => baseline ? compareArchitectures(baseline, current) : null, [baseline, current]);
+  const serviceLabels = useMemo(() => comparisonServiceLabels(current.nodes), [current.nodes]);
   const groups = comparison ? [
-    ['Added services', comparison.services.added],
+    ['Added services', comparison.services.added, true],
     ['Removed services', comparison.services.removed],
-    ['Changed services', comparison.services.changed],
+    ['Changed services', comparison.services.changed, true],
     ['Added connections', comparison.connections.added],
     ['Removed connections', comparison.connections.removed],
     ['Changed connections', comparison.connections.changed]
@@ -80,9 +81,9 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
     if (!dialogRef.current.open) dialogRef.current.showModal();
   }, [dialogRef]);
 
-  const dismiss = () => {
+  const dismiss = (nodeId) => {
     dialogRef.current.close();
-    onClose();
+    onClose(nodeId);
   };
 
   const selectBaseline = (event) => {
@@ -125,18 +126,32 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
       {changeCount ? `${changeCount} topology ${changeCount === 1 ? 'change' : 'changes'}` : 'No topology changes.'}
     </p> : null}
     {changeCount > 0 ? <div key={baseline.id} className={styles.comparisonResults} tabIndex={0} role="region" aria-label="Topology changes">
-      {groups.filter(([, items]) => items.length).map(([title, items]) => <section className={styles.comparisonGroup} key={title}>
+      {groups.filter(([, items]) => items.length).map(([title, items, canShowOnCanvas]) => <section className={styles.comparisonGroup} key={title}>
         <h3>{title} <span>({items.length})</span></h3>
-        <ul>{items.map((item) => <li key={item.before?.id ?? item.id}>
-          {item.before ? <dl className={styles.comparisonItemValues}>
+        <ul>{items.map((item) => {
+          const target = canShowOnCanvas ? item.after ?? item : null;
+          const label = serviceLabels.get(target?.id);
+          const details = item.before ? <dl className={styles.comparisonItemValues}>
             <div><dt>Before</dt><dd><ItemDetails item={item.before} other={item.after} serviceCatalog={serviceCatalog} /></dd></div>
             <div><dt>After</dt><dd><ItemDetails item={item.after} other={item.before} serviceCatalog={serviceCatalog} /></dd></div>
-          </dl> : <ItemDetails item={item} serviceCatalog={serviceCatalog} />}
-        </li>)}</ul>
+          </dl> : <ItemDetails item={item} serviceCatalog={serviceCatalog} />;
+
+          return <li key={item.before?.id ?? item.id}>
+            {target ? <div className={styles.comparisonServiceRow}>
+              <div className={styles.comparisonServiceDetails}>
+                {details}
+                {label.visibleId ? <small>ID {label.visibleId}</small> : null}
+              </div>
+              <button type="button" className={`${styles.secondaryBtn} ${styles.comparisonCanvasAction}`}
+                aria-label={label.accessibleName}
+                onClick={() => dismiss(target.id)}>Show on canvas</button>
+            </div> : details}
+          </li>;
+        })}</ul>
       </section>)}
     </div> : null}
     <div className={styles.dialogActions}>
-      <button className={styles.secondaryBtn} type="button" onClick={dismiss}>Close</button>
+      <button className={styles.secondaryBtn} type="button" onClick={() => dismiss()}>Close</button>
     </div>
   </dialog>;
 }
