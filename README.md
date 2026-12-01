@@ -22,7 +22,7 @@ Live discovery is limited to the regional resources below; it is not a complete 
 
 Relationships are derived from the returned configuration inventory; they do not represent observed traffic or test reachability. An edge is emitted only when both endpoint resources are present. A subnet without an explicit route-table association is associated with its VPC's main route table. Route paths through load balancers are shown as load balancer → listener → rule → target group → target; only forward actions create target-group routing edges.
 
-If an inventory call fails, awsome keeps the resources it did discover and marks the affected inventory as incomplete. Successful regions remain available when another region fails. Comparisons omit scopes that were incomplete in either scan, so missing inventory is not counted as a confirmed deletion. A region whose primary inventory calls all fail is marked failed. If every selected region fails, the scan returns an error instead of an empty graph. After a failed refresh, the last successful graph remains visible with a previous-snapshot warning.
+If an inventory call fails, awsome keeps resources from successful calls and pages and marks the affected inventory as incomplete. Successful regions remain available when another region fails. Comparisons omit scopes that were incomplete in either scan, so missing inventory is not counted as a confirmed deletion. They also ignore ordering changes in AWS route and target registration responses. A region whose primary inventory calls all fail is marked failed. If every selected region fails, the scan returns an error instead of an empty graph. After a failed refresh, the last successful graph remains visible with a previous-snapshot warning.
 
 ### Topology analysis
 
@@ -61,7 +61,7 @@ terraform plan -out=topology.tfplan
 terraform show -json topology.tfplan > topology.tfplan.json
 ```
 
-In Planning mode, choose **File → Import JSON** and open `topology.tfplan.json`. The review lists counts and addresses for managed HashiCorp AWS resources, starting with deletions and replacements, followed by updates and creations. Both Terraform replacement orders count as replacements. The review includes resource types the planner cannot draw and excludes reads, no-ops, data resources, and changes from other providers.
+In Planning mode, choose **File → Import JSON** and open `topology.tfplan.json`. The review lists counts and addresses for managed HashiCorp AWS resources, starting with deletions and replacements, followed by updates and creations. Replacements include Terraform's delete-and-create, create-and-delete, and create-and-forget actions. The review includes resource types the planner cannot draw and excludes reads, no-ops, data resources, and changes from other providers.
 
 Choose **Export change summary** to download `awsome-terraform-change-summary.json` while keeping the review open. It contains the summary format version, the incomplete flag, and the resource addresses in each action group. You can export even when there are no changes, there are no supported services to import, or the architecture exceeds planner limits. Resource addresses can include project-specific names.
 
@@ -73,7 +73,7 @@ Awsome reads the file locally and keeps the change review in memory until you cl
 
 ## AWS profiles and permissions
 
-awsome lists profile names from the shared AWS config and credentials files. By default, it reads `~/.aws/config` and `~/.aws/credentials`; set `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` to use different files. The selected profile is passed to the AWS SDK for Rust. Live scans require credentials and read access for the selected profile. Planning mode and previously saved scans do not require AWS access.
+awsome lists profile names from the shared AWS config and credentials files. By default, it reads `~/.aws/config` and `~/.aws/credentials`; set `AWS_CONFIG_FILE` or `AWS_SHARED_CREDENTIALS_FILE` to use different files. Region lookup and scanning use the selected shared profile. The `default` selection uses the SDK's standard credential chain when the shared default profile supplies no credentials. Live scans require credentials and read access. Planning mode and previously saved scans do not require AWS access.
 
 The backend currently calls these AWS API operations:
 

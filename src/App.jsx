@@ -77,8 +77,10 @@ import {
 import {
   DEFAULT_PLANNING_ZOOM,
   hasPlanningWork,
-  MAX_PLANNING_ZOOM,
+  MAX_PLANNING_EDGES,
+  MAX_PLANNING_NODE_NAME_LENGTH,
   MAX_PLANNING_NODES,
+  MAX_PLANNING_ZOOM,
   normalizePlanningDocument,
   MIN_PLANNING_ZOOM
 } from './planningDocument.mjs';
@@ -424,6 +426,43 @@ function PlanningConnectionLabelField({ edge, otherNodeName, onCommit }) {
   </label>;
 }
 
+function PlanningServiceNameField({ node, inputRef, onEdit }) {
+  const [draft, setDraft] = useState(null);
+  const originalNameRef = useRef(node.name);
+  const hasEditedRef = useRef(false);
+
+  const applyName = (name) => {
+    if (name === node.name) return;
+    onEdit(node.id, name, { coalesce: hasEditedRef.current });
+    hasEditedRef.current = true;
+  };
+
+  return <label className={styles.nodeNameField}>
+    <span>Display name</span>
+    <input ref={inputRef} value={draft ?? node.name} maxLength={MAX_PLANNING_NODE_NAME_LENGTH}
+      aria-label="Planning node display name"
+      onFocus={() => {
+        originalNameRef.current = node.name;
+        hasEditedRef.current = false;
+      }}
+      onChange={(event) => {
+        const value = event.currentTarget.value;
+        const validName = value.trim().slice(0, MAX_PLANNING_NODE_NAME_LENGTH).trimEnd();
+        setDraft(value);
+        applyName(validName || originalNameRef.current);
+      }}
+      onBlur={() => setDraft(null)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') applyName(originalNameRef.current);
+        event.currentTarget.blur();
+      }}
+    />
+  </label>;
+}
+
 const planningServiceByKey = new Map(PLANNING_SERVICES.map((service) => [service.key, service]));
 const FINDER_PAGE_SIZE = 30;
 
@@ -591,6 +630,7 @@ function PlanningWorkspace({ planning }) {
   const documentPickerRef = useRef(null);
   const documentPickerTriggerRef = useRef(null);
   const paletteRef = useRef(null);
+  const planningInspectorRef = useRef(null);
   const [documentMenuOpen, setDocumentMenuOpen] = useState(false);
   useEffect(() => () => {
     if (nodeInteractionRef.current?.frame != null) window.cancelAnimationFrame(nodeInteractionRef.current.frame);
@@ -601,6 +641,8 @@ function PlanningWorkspace({ planning }) {
   const categories = ['All', ...new Set(PLANNING_SERVICES.map((service) => service.category))];
   const query = search.trim().toLowerCase();
   const availableServices = PLANNING_SERVICES.filter((service) => (selectedCategory === 'All' || service.category === selectedCategory) && (!query || service.name.toLowerCase().includes(query)));
+  const serviceLimitReached = nodes.length >= MAX_PLANNING_NODES;
+  const connectionLimitReached = edges.length >= MAX_PLANNING_EDGES;
   const displayNodes = nodePreview ? nodes.map((node) => node.id === nodePreview.id ? { ...node, ...nodePreview } : node) : nodes;
   const displayNodeById = new Map(displayNodes.map((node) => [node.id, node]));
   const displayPan = panPreview || canvasPan;
@@ -650,13 +692,15 @@ function PlanningWorkspace({ planning }) {
   };
   const autoSaving = feedback?.text === 'Saving changes…';
   const routineSaveFeedback = autoSaving || feedback?.text === 'Saved locally on this device.';
-  const connectionHint = canvasTool === 'select'
-    ? 'Drag to move services. Use Connect to link them.'
-    : nodes.length < 2
-      ? 'Add at least two services to connect them.'
-      : connectionSource
-        ? `From ${connectionSource.name}. Choose a destination service or press Esc to exit Connect.`
-        : 'Click two services or drag from one to another. With a keyboard, press Enter on each.';
+  const connectionHint = connectionLimitReached
+    ? 'Connection limit reached. Remove a connection to add another.'
+    : canvasTool === 'select'
+      ? 'Drag to move services. Use Connect to link them.'
+      : nodes.length < 2
+        ? 'Add at least two services to connect them.'
+        : connectionSource
+          ? `From ${connectionSource.name}. Choose a destination service or press Esc to exit Connect.`
+          : 'Click two services or drag from one to another. With a keyboard, press Enter on each.';
 
   useEffect(() => {
     setNameDraft(planningDocument.name);
@@ -711,13 +755,16 @@ function PlanningWorkspace({ planning }) {
     if (node) revealPlanningNode(node);
   }, [nodes, revealPlanningNode]);
 
-  const fitArchitecture = () => {
-    const viewport = fitPlanningNodes(nodes, canvasRef.current.getBoundingClientRect());
-    if (!viewport) return;
+  const applyPlanningViewport = useCallback((viewport) => {
     canvasZoomRef.current = viewport.zoom;
     canvasPanRef.current = viewport.pan;
     setCanvasZoom(viewport.zoom);
     setCanvasPan(viewport.pan);
+  }, [setCanvasZoom, setCanvasPan]);
+
+  const fitArchitecture = () => {
+    const viewport = fitPlanningNodes(nodes, canvasRef.current.getBoundingClientRect());
+    if (viewport) applyPlanningViewport(viewport);
   };
 
   const createFromTemplate = (template) => {
@@ -786,34 +833,32 @@ function PlanningWorkspace({ planning }) {
     }
   };
 
-  const handleCanvasWheel = useCallback((event) => {
+  const zoomPlanningCanvas = useCallback((factor, clientPoint) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const factor = getWheelZoomFactor(event);
-    if (factor === 1) return;
-    event.preventDefault();
     const nextViewport = getZoomedCanvasViewport({
       zoom: canvasZoomRef.current,
       pan: canvasPanRef.current,
-      cursor: {
-        x: event.clientX - rect.left,
-        y: event.clientY - rect.top
-      },
+      cursor: clientPoint
+        ? { x: clientPoint.clientX - rect.left, y: clientPoint.clientY - rect.top }
+        : { x: rect.width / 2, y: rect.height / 2 },
       factor,
       minZoom: MIN_PLANNING_ZOOM,
       maxZoom: MAX_PLANNING_ZOOM,
       viewport: { width: rect.width, height: rect.height },
       canvasSize: PLANNING_CANVAS_SIZE
     });
-    if (nextViewport.zoom === canvasZoomRef.current) return;
-    canvasZoomRef.current = nextViewport.zoom;
-    canvasPanRef.current = nextViewport.pan;
-    setCanvasZoom(Number(nextViewport.zoom.toFixed(3)));
-    setCanvasPan({
-      x: Number(nextViewport.pan.x.toFixed(2)),
-      y: Number(nextViewport.pan.y.toFixed(2))
-    });
-  }, [setCanvasPan, setCanvasZoom]);
+    if (nextViewport.zoom === canvasZoomRef.current
+      && nextViewport.pan.x === canvasPanRef.current.x && nextViewport.pan.y === canvasPanRef.current.y) return;
+    applyPlanningViewport(nextViewport);
+  }, [applyPlanningViewport]);
+
+  const handleCanvasWheel = useCallback((event) => {
+    const factor = getWheelZoomFactor(event);
+    if (factor === 1) return;
+    event.preventDefault();
+    zoomPlanningCanvas(factor, event);
+  }, [zoomPlanningCanvas]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -838,24 +883,21 @@ function PlanningWorkspace({ planning }) {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      if (terraformReview || templatesOpen) return;
-      if (comparisonDialogRef.current?.open) return;
+      if (terraformReview || templatesOpen || comparisonDialogRef.current?.open || event.defaultPrevented || event.isComposing) return;
       const direction = getKeyboardZoomDirection(event);
-      if (direction) {
-        event.preventDefault();
-        setCanvasZoom((zoom) => Math.min(MAX_PLANNING_ZOOM, Math.max(MIN_PLANNING_ZOOM, Number((zoom + direction * 0.1).toFixed(2)))));
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key === '0') {
-        event.preventDefault();
-        setCanvasZoom(DEFAULT_PLANNING_ZOOM);
-      }
+      const reset = (event.ctrlKey || event.metaKey) && event.key === '0';
+      if (!direction && !reset) return;
+      event.preventDefault();
+      const zoom = canvasZoomRef.current;
+      const targetZoom = reset ? DEFAULT_PLANNING_ZOOM : Math.max(MIN_PLANNING_ZOOM, zoom + direction * 0.1);
+      zoomPlanningCanvas(targetZoom / zoom);
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [setCanvasZoom, templatesOpen, terraformReview]);
+  }, [templatesOpen, terraformReview, zoomPlanningCanvas]);
 
   const placeService = (service, dropPoint) => {
+    if (serviceLimitReached) return;
     const point = dropPoint ?? { x: 120 + (nodes.length % 3) * 210, y: 120 + (nodes.length % 4) * 110 };
     const id = `${service.key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const node = {
@@ -868,20 +910,21 @@ function PlanningWorkspace({ planning }) {
       name: service.name
     };
     pendingRevealIdRef.current = id;
-    setNodes((current) => [...current, node]);
+    setNodes((current) => current.length < MAX_PLANNING_NODES ? [...current, node] : current);
     setSelectedId(id);
   };
 
   const serviceNameInputRef = useRef(null);
   const duplicateSelectedService = () => {
-    if (!selectedNode || nodes.length >= MAX_PLANNING_NODES) return;
+    if (!selectedNode || serviceLimitReached) return;
     const { serviceKey, width, height, x, y, name } = selectedNode;
     const offset = (position, size) => position + size + 28 <= PLANNING_CANVAS_SIZE
       ? position + 28
       : Math.max(0, position - 28);
+    const suffix = ' (copy)';
     const copy = {
       id: `${serviceKey}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      name: `${(name.trim() || selectedNodeService.name).slice(0, 153)} (copy)`,
+      name: name.slice(0, MAX_PLANNING_NODE_NAME_LENGTH - suffix.length).trimEnd() + suffix,
       serviceKey,
       width,
       height,
@@ -889,7 +932,7 @@ function PlanningWorkspace({ planning }) {
       y: offset(y, height)
     };
     pendingRevealIdRef.current = copy.id;
-    setNodes(current => [...current, copy], { recordPriorState: true });
+    setNodes(current => current.length < MAX_PLANNING_NODES ? [...current, copy] : current);
     setSelectedId(copy.id);
     window.requestAnimationFrame(() => {
       serviceNameInputRef.current?.focus();
@@ -912,9 +955,9 @@ function PlanningWorkspace({ planning }) {
   };
 
   const addConnection = (sourceId, targetId) => {
-    if (!sourceId || !targetId || sourceId === targetId) return;
+    if (!sourceId || !targetId || sourceId === targetId || connectionLimitReached) return;
     const id = window.crypto?.randomUUID?.() || `connection-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    setEdges((current) => current.some((edge) => edge.source === sourceId && edge.target === targetId)
+    setEdges((current) => current.length >= MAX_PLANNING_EDGES || current.some((edge) => edge.source === sourceId && edge.target === targetId)
       ? current
       : [...current, { id, source: sourceId, target: targetId }]);
     setSelectedId(sourceId);
@@ -996,8 +1039,14 @@ function PlanningWorkspace({ planning }) {
     }
   };
 
+  const commitInspectorInput = () => {
+    const input = document.activeElement;
+    if (input instanceof HTMLInputElement && planningInspectorRef.current?.contains(input)) input.blur();
+  };
+
   const beginDrag = (event, node) => {
     if (event.button !== 0) return;
+    commitInspectorInput();
     if (canvasTool === 'draw') {
       beginConnectionDrag(event, node);
       return;
@@ -1024,6 +1073,7 @@ function PlanningWorkspace({ planning }) {
   const beginNodeResize = (event, node) => {
     if (event.button !== 0) return;
     if (canvasTool === 'draw') { event.stopPropagation(); return; }
+    commitInspectorInput();
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -1090,6 +1140,7 @@ function PlanningWorkspace({ planning }) {
 
   const beginCanvasPan = (event) => {
     if (event.button !== 0 || event.target.closest('[data-planning-node]')) return;
+    commitInspectorInput();
     event.preventDefault();
     event.currentTarget.setPointerCapture?.(event.pointerId);
     canvasPanInteractionRef.current = {
@@ -1185,8 +1236,8 @@ function PlanningWorkspace({ planning }) {
     setPaletteWidth((current) => Math.max(190, Math.min(420, current + (event.key === 'ArrowRight' ? step : -step))));
   };
 
-  const renameSelectedNode = (name) => {
-    setNodes((current) => current.map((node) => node.id === selectedId ? { ...node, name } : node));
+  const renameNode = (id, name, options) => {
+    setNodes((current) => current.map((node) => node.id === id ? { ...node, name } : node), options);
   };
 
   const removeNode = useCallback((nodeId) => {
@@ -1387,8 +1438,13 @@ function PlanningWorkspace({ planning }) {
             {categories.map((category) => <option key={category} value={category}>{category === 'All' ? 'All services' : category}</option>)}
           </select>
         </label>
+        {serviceLimitReached ? <p className={styles.serviceLimitNotice} role="status">Service limit reached. Remove a service to add another.</p> : null}
         <div className={styles.serviceList}>
-          {availableServices.map((service) => <button key={service.key} type="button" className={styles.serviceCard} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/aws-service', service.key); }} onClick={() => placeService(service)}><PlanningServiceIcon service={service} small /><span><strong>{service.name}</strong><small>{service.category}</small></span><Icon name="plus" size={14} /></button>)}
+          {availableServices.map((service) => <button key={service.key} type="button" className={styles.serviceCard}
+            disabled={serviceLimitReached} draggable={!serviceLimitReached} onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = 'copy';
+              event.dataTransfer.setData('application/aws-service', service.key);
+            }} onClick={() => placeService(service)}><PlanningServiceIcon service={service} small /><span><strong>{service.name}</strong><small>{service.category}</small></span><Icon name="plus" size={14} /></button>)}
           {!availableServices.length ? <div className={styles.serviceListEmpty}>
             <p role="status">No matching services.</p>
             <button className={styles.secondaryBtn} type="button" onClick={() => {
@@ -1429,7 +1485,8 @@ function PlanningWorkspace({ planning }) {
                 setConnectionDrag(null);
                 setConnectionSourceId(null);
               }} title="Select and move services"><Icon name="cursor" size={15} />Select</button>
-              <button type="button" aria-pressed={canvasTool === 'draw'} className={canvasTool === 'draw' ? styles.planningToolActive : ''} onClick={() => setCanvasTool('draw')}><Icon name="pen" size={15} />Connect</button>
+              <button type="button" aria-pressed={canvasTool === 'draw'} className={canvasTool === 'draw' ? styles.planningToolActive : ''}
+                disabled={connectionLimitReached} onClick={() => setCanvasTool('draw')}><Icon name="pen" size={15} />Connect</button>
             </div>
             <div className={styles.planningZoom}>
               <button className={styles.secondaryBtn} type="button" disabled={!nodes.length} onClick={fitArchitecture}
@@ -1463,9 +1520,14 @@ function PlanningWorkspace({ planning }) {
               const y1 = sourceCenter.y + (delta.y * sourceScale);
               const x2 = targetCenter.x - (delta.x * targetScale);
               const y2 = targetCenter.y - (delta.y * targetScale);
+              const captionWidth = Math.min(DEFAULT_PLANNING_NODE_WIDTH,
+                source.width || DEFAULT_PLANNING_NODE_WIDTH, target.width || DEFAULT_PLANNING_NODE_WIDTH);
               return <g key={edge.id}>
                 <line x1={x1} y1={y1} x2={x2} y2={y2} />
-                {edge.label ? <text x={(sourceCenter.x + targetCenter.x) / 2} y={(sourceCenter.y + targetCenter.y) / 2 - 7}>{edge.label}</text> : null}
+                {edge.label ? <foreignObject x={(sourceCenter.x + targetCenter.x - captionWidth) / 2}
+                  y={(sourceCenter.y + targetCenter.y) / 2 - 24} width={captionWidth} height={18}>
+                  <div className={styles.connectionCaption}>{edge.label}</div>
+                </foreignObject> : null}
               </g>;
             })}
             {previewConnection ? <line className={styles.connectionPreview} {...previewConnection} /> : null}
@@ -1518,11 +1580,11 @@ function PlanningWorkspace({ planning }) {
             zoom={canvasZoom} pan={displayPan} onPan={setCanvasPan} />}
         </div> : null}
       </section>
-      <aside className={styles.planningInspector} aria-label="Architecture details">
+      <aside ref={planningInspectorRef} className={styles.planningInspector} aria-label="Architecture details">
         {selectedNode && selectedNodeService ? <>
           <span className={styles.panelKicker}>{selectedNode.provenance ? 'Imported AWS resource' : 'AWS service details'}</span>
           <PlanningServiceIcon service={selectedNodeService} />
-          <label className={styles.nodeNameField}><span>Display name</span><input ref={serviceNameInputRef} value={selectedNode.name} onChange={(event) => renameSelectedNode(event.target.value)} aria-label="Planning node display name" /></label>
+          <PlanningServiceNameField key={selectedNode.id} node={selectedNode} inputRef={serviceNameInputRef} onEdit={renameNode} />
           <p>{selectedServiceDetails?.[0] || 'AWS managed service selected for this architecture.'}</p>
           <div className={styles.realWorldUse}><span>Common use</span><p>{selectedServiceDetails?.[1] || 'Use this service as part of your planned AWS workload.'}</p></div>
           <dl>
@@ -1542,8 +1604,8 @@ function PlanningWorkspace({ planning }) {
             </button><button type="button" onClick={() => removeEdge(edge.id)} aria-label={`Remove connection with ${otherNode?.name || 'service'}`} title="Remove connection"><Icon name="close" size={13} /></button></div><PlanningConnectionLabelField edge={edge} otherNodeName={otherNode?.name} onCommit={updateConnectionLabel} /></div>;
           })}</div> : null}
           <button className={styles.duplicateBtn} type="button" onClick={duplicateSelectedService}
-            disabled={nodes.length >= MAX_PLANNING_NODES}
-            title={nodes.length >= MAX_PLANNING_NODES ? 'Architecture service limit reached' : 'Create an unconnected copy on the canvas'}>
+            disabled={serviceLimitReached}
+            title={serviceLimitReached ? 'Architecture service limit reached' : 'Create an unconnected copy on the canvas'}>
             <Icon name="layers" size={15} /> Duplicate service
           </button>
           <button className={styles.dangerBtn} type="button" onClick={() => removeNode(selectedNode.id)}><Icon name="trash" size={14} /> Remove service</button>
@@ -2269,7 +2331,7 @@ export default function App() {
       setError(`Could not import this topology into Planning: ${error.message}`);
       return;
     }
-    planning.setNodes(valid.nodes, { recordPriorState: true });
+    planning.setNodes(valid.nodes);
     planning.setEdges(valid.edges);
     if (resetViewport) {
       planning.setCanvasZoom(DEFAULT_PLANNING_ZOOM);

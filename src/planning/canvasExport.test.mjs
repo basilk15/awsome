@@ -49,6 +49,22 @@ test('escapes untrusted names and labels as XML text instead of markup', () => {
   assert.equal(escapeSvgText(`<&>"'`), '&lt;&amp;&gt;&quot;&apos;');
 });
 
+test('exports XML 1.0 text when a planning name or label contains invalid characters', () => {
+  const withControls = {
+    ...document,
+    name: 'Payments\u0000 & orders',
+    nodes: [{ ...document.nodes[0], name: 'Web\u000b API 🚀' }, document.nodes[1]],
+    edges: [{ ...document.edges[0], label: 'writes\ufffe objects' }]
+  };
+  const svg = renderPlanningArchitectureSvg(withControls, catalog);
+
+  assert.doesNotMatch(svg, /[\u0000\u000b\ufffe]/u);
+  assert.match(svg, />Payments\ufffd &amp; orders<\/title>/u);
+  assert.match(svg, />Web\ufffd API 🚀<\/tspan>/u);
+  assert.match(svg, />writes\ufffd objects<\/text>/u);
+  assert.equal(escapeSvgText('🚀\ud800\t\r\n'), '🚀\ufffd\t\r\n');
+});
+
 test('excludes dangling or self-referential edges and uses a neutral fallback for unknown services', () => {
   const svg = renderPlanningArchitectureSvg({
     nodes: [...document.nodes, { id: 'unknown', serviceKey: 'not-a-service', name: 'Custom', x: 700, y: 0, width: 100, height: 80 }],

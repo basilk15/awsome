@@ -148,6 +148,59 @@ test('resolves unknown load balancer inputs and forward actions with Terraform s
   ].sort());
 });
 
+test('retains the forwarding relationship when an earlier OIDC action has a sensitive secret', () => {
+  const graph = read(plan([
+    resource('aws_lb_target_group.web', { arn: 'arn:web' }),
+    resource('aws_lb_listener.https', { default_action: [
+      { type: 'authenticate-oidc', authenticate_oidc: [{ client_secret: 'private-oidc-value' }] },
+      { type: 'forward', target_group_arn: 'arn:web' }
+    ] }, { sensitive_values: { default_action: [{ authenticate_oidc: [{ client_secret: true }] }, {}] } })
+  ]));
+
+  assert.deepEqual(relationships(graph), [['aws_lb_listener.https', 'aws_lb_target_group.web', 'Forwards to']]);
+  assert.doesNotMatch(JSON.stringify(graph), /private-oidc-value|arn:web/);
+});
+
+test('omits masked forward ARNs and their configuration references', () => {
+  const graph = read(plan([
+    resource('aws_lb_target_group.public', { arn: 'arn:public' }),
+    resource('aws_lb_target_group.private', { arn: 'arn:private' }),
+    resource('aws_lb_target_group.unknown'),
+    resource('aws_lb_listener_rule.weighted', { action: [{ type: 'forward', forward: [{ target_group: [
+      { arn: 'arn:public', weight: 100 }, { arn: 'arn:private', weight: 20 }, { weight: 10 }
+    ] }] }] }, { sensitive_values: { action: [{ forward: [{ target_group: [{}, { arn: true }, {}] }] }] } }),
+    resource('aws_lb_listener.direct', { default_action: [{ type: 'forward' }] }, {
+      sensitive_values: { default_action: [{ target_group_arn: true }] }
+    })
+  ], { configuration: { root_module: { resources: [
+    { address: 'aws_lb_listener_rule.weighted', expressions: { action: [{ type: { constant_value: 'forward' }, forward: [{ target_group: [
+      { arn: { references: ['aws_lb_target_group.private.arn'] } }, { arn: { references: ['aws_lb_target_group.unknown.arn'] } }
+    ] }] }] } },
+    { address: 'aws_lb_listener.direct', expressions: { default_action: [
+      { type: { constant_value: 'forward' }, target_group_arn: { references: ['aws_lb_target_group.private.arn'] } }
+    ] } }
+  ] } } }));
+
+  assert.deepEqual(relationships(graph), [['aws_lb_listener_rule.weighted', 'aws_lb_target_group.public', 'Forwards to']]);
+});
+
+test('shows a zero-weight group as configured without drawing a forwarding relationship', () => {
+  const graph = read(plan([
+    resource('aws_lb_target_group.web', { arn: 'arn:web' }),
+    resource('aws_lb_listener.https', { default_action: [{
+      type: 'forward', target_group_arn: 'arn:web', forward: [{ target_group: [{ arn: 'arn:web', weight: 0 }] }]
+    }] }),
+    resource('aws_lb_listener_rule.masked', { action: [{
+      type: 'forward', forward: [{ target_group: [{ arn: 'arn:web', weight: 0 }] }]
+    }] }, { sensitive_values: { action: [{ forward: [{ target_group: [{ weight: true }] }] }] } })
+  ]));
+
+  assert.deepEqual(relationships(graph).sort(), [
+    ['aws_lb_listener.https', 'aws_lb_target_group.web', 'Configured target group (no traffic)'],
+    ['aws_lb_listener_rule.masked', 'aws_lb_target_group.web', 'Configured target group']
+  ].sort());
+});
+
 test('labels unknown route endpoints as configuration references', () => {
   const graph = read(plan([
     resource('aws_route_table.edge'),
@@ -242,6 +295,16 @@ test('reviews managed HashiCorp AWS action metadata independently of the graph',
   ]);
   assert.deepEqual(result.nodes.map(node => node.terraformAddress), ['aws_vpc.main']);
   assert.doesNotMatch(JSON.stringify(result), /secret-|old-object|drifted/);
+});
+
+test('reviews and exports a Terraform create-then-forget replacement', () => {
+  const address = 'aws_instance.new_worker';
+  const review = read(plan([resource(address)], {
+    terraform_version: '1.13.4', resource_changes: [change(address, ['create', 'forget'])]
+  }));
+
+  assert.deepEqual(review.changes, { delete: [], replace: [address], update: [], create: [] });
+  assert.deepEqual(JSON.parse(serializeTerraformChangeSummary(review)).changes.replace, [address]);
 });
 
 test('reviews deletion-only and unsupported-only plans without a graph', () => {

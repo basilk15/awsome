@@ -21,7 +21,6 @@ const legacyData = path.join(dataHome, 'com.basil.awsome');
 
 let window;
 let companion;
-let buffer = '';
 let nextId = 1;
 const pending = new Map();
 
@@ -31,18 +30,25 @@ function companionPath() {
     : path.join(__dirname, '..', 'src-tauri', 'target', 'debug', 'awsome-native');
 }
 
-function failPending(error) {
+function failCompanion(child, message) {
+  if (companion !== child) return;
+  companion = null;
+  const error = new Error(message);
   for (const { reject } of pending.values()) reject(error);
   pending.clear();
+  if (child.pid && !child.killed && child.exitCode === null && child.signalCode === null) child.kill();
 }
 
 function startCompanion() {
-  if (companion && !companion.killed && companion.exitCode === null) return companion;
+  if (companion) {
+    if (!companion.killed && companion.exitCode === null && companion.signalCode === null) return companion;
+    failCompanion(companion, 'Native companion stopped');
+  }
   ensurePrivateDirectory(dataDir);
   const binary = companionPath();
-  companion = spawn(binary, [dataDir, legacyData], { stdio: ['pipe', 'pipe', 'pipe'] });
-  const child = companion;
-  buffer = '';
+  const child = spawn(binary, [dataDir, legacyData], { stdio: ['pipe', 'pipe', 'pipe'] });
+  companion = child;
+  let buffer = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
     if (companion !== child) return;
@@ -61,29 +67,21 @@ function startCompanion() {
     }
   });
   child.stderr.on('data', (chunk) => console.error(String(chunk).trim()));
-  child.on('error', (error) => {
-    if (companion !== child) return;
-    failPending(new Error(`Native companion unavailable: ${error.message}`));
-    companion = null;
-  });
-  child.on('exit', (code) => {
-    if (companion !== child) return;
-    failPending(new Error(`Native companion exited (${code ?? 'unknown'})`));
-    companion = null;
-  });
+  const onError = (error) => failCompanion(child, `Native companion unavailable: ${error.message}`);
+  child.stdin.on('error', onError);
+  child.on('error', onError);
+  child.on('exit', (code, signal) => failCompanion(child, `Native companion exited (${code ?? signal ?? 'unknown'})`));
   return child;
 }
 
 function invokeNative(command, args) {
   return new Promise((resolve, reject) => {
-    const child = startCompanion();
     const id = nextId++;
+    const request = `${JSON.stringify({ id, command, args })}\n`;
+    const child = startCompanion();
     pending.set(id, { resolve, reject });
-    child.stdin.write(`${JSON.stringify({ id, command, args })}\n`, (error) => {
-      if (error && pending.has(id)) {
-        pending.delete(id);
-        reject(error);
-      }
+    child.stdin.write(request, (error) => {
+      if (error) failCompanion(child, `Native companion unavailable: ${error.message}`);
     });
   });
 }

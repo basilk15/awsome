@@ -1,5 +1,5 @@
 import { MAX_PLANNING_EDGES, MAX_PLANNING_NODES } from '../planningDocument.mjs';
-import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, PLANNING_CANVAS_SIZE, layoutPlanningNodes } from './liveTopology.mjs';
+import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, layoutPlanningNodes } from './liveTopology.mjs';
 
 const PROVENANCE = 'imported-from-terraform';
 const AWS_PROVIDER = 'registry.terraform.io/hashicorp/aws';
@@ -78,7 +78,7 @@ function collectChanges(resourceChanges) {
     const actions = array(entry.change?.actions);
     const [first, second] = actions;
     if (actions.length === 2 && ((first === 'delete' && second === 'create')
-      || (first === 'create' && second === 'delete'))) {
+      || (first === 'create' && (second === 'delete' || second === 'forget')))) {
       groups.replace.push(entry.address);
     } else if (actions.length === 1 && (first === 'delete' || first === 'update' || first === 'create')) {
       groups[first].push(entry.address);
@@ -92,9 +92,13 @@ function expressionReferences(expression) {
   return isObject(expression) && !Object.hasOwn(expression, 'constant_value') ? array(expression.references) : [];
 }
 
-function isSensitive({ resource }, name) {
-  if (resource.sensitive_values === true) return true;
-  const pending = [resource.sensitive_values?.[name]];
+function isSensitive({ resource }, ...path) {
+  let fieldMask = resource.sensitive_values;
+  for (const key of path) {
+    if (fieldMask === true) return true;
+    fieldMask = fieldMask?.[key];
+  }
+  const pending = [fieldMask];
   while (pending.length) {
     const mask = pending.pop();
     if (mask === true) return true;
@@ -185,29 +189,6 @@ function referenceEntries(prefix, references, byAddress, byBlock) {
   return [...result];
 }
 
-function layoutTerraformResources(nodes, edges) {
-  const placed = layoutPlanningNodes(nodes, edges);
-  const overlaps = placed.some((node, index) => {
-    for (let previous = 0; previous < index; previous += 1) {
-      const other = placed[previous];
-      if (Math.abs(node.x - other.x) < node.width && Math.abs(node.y - other.y) < node.height) return true;
-    }
-    return false;
-  });
-  if (!overlaps) return placed;
-
-  const margin = 50;
-  const gap = 24;
-  const usableSize = PLANNING_CANVAS_SIZE - margin * 2;
-  const columnStep = DEFAULT_NODE_WIDTH + gap;
-  const columns = Math.min(Math.ceil(Math.sqrt(nodes.length)), Math.floor(usableSize / columnStep));
-  const rows = Math.ceil(nodes.length / columns);
-  const rowStep = Math.min(DEFAULT_NODE_HEIGHT + gap, (usableSize - DEFAULT_NODE_HEIGHT) / Math.max(1, rows - 1));
-  return nodes.map((node, index) => ({
-    ...node, x: margin + (index % columns) * columnStep, y: Math.round(margin + Math.floor(index / columns) * rowStep)
-  }));
-}
-
 function buildGraph(entries) {
   const byAddress = new Map();
   const byBlock = new Map();
@@ -284,21 +265,42 @@ function buildGraph(entries) {
   }
 
   function connectForwardActions(entry, field) {
-    const actions = array(attribute(entry, field));
+    const actions = array(entry.resource.values?.[field]);
     const configuredActions = array(entry.expressions?.[field]).filter(action => action?.type?.constant_value === 'forward');
     const config = configuredActions.length === 1 ? configuredActions[0] : null;
-    const connectGroups = (arns, references, multiple) => {
-      for (const { candidate, inferred } of resolveValue(entry, arns, references, ['target_group'], multiple)) {
-        connect(entry, candidate, inferred ? 'Terraform reference · target group' : 'Forwards to');
+    const targetTypes = ['target_group'];
+    for (const [index, action] of actions.entries()) {
+      const actionPath = [field, index];
+      if (isSensitive(entry, ...actionPath, 'type') || action?.type !== 'forward') continue;
+      const targets = new Map();
+      const groupsPath = [...actionPath, 'forward', 0, 'target_group'];
+      const groups = array(action.forward?.[0]?.target_group);
+      let hasUnknownArn = false;
+      for (const [groupIndex, group] of groups.entries()) {
+        const groupPath = [...groupsPath, groupIndex];
+        if (isSensitive(entry, ...groupPath, 'arn')) continue;
+        if (group?.arn == null) {
+          hasUnknownArn = true;
+          continue;
+        }
+        const target = matchIdentity(group.arn, targetTypes);
+        if (!target) continue;
+        const weight = isSensitive(entry, ...groupPath, 'weight') ? undefined : group.weight;
+        if (weight === 0) targets.set(target, 'Configured target group (no traffic)');
+        else targets.set(target, typeof weight === 'number' ? 'Forwards to' : 'Configured target group');
       }
-    };
-    for (const action of actions) {
-      if (action?.type !== 'forward') continue;
-      connectGroups(action.target_group_arn, expressionReferences(config?.target_group_arn), false);
-      // The weighted target groups are a set, and Terraform can reorder them after evaluation.
-      const arns = array(action.forward?.[0]?.target_group).map(group => group?.arn);
-      const references = array(config?.forward?.[0]?.target_group).flatMap(group => expressionReferences(group?.arn));
-      connectGroups(arns, references, true);
+
+      const direct = isSensitive(entry, ...actionPath, 'target_group_arn') ? []
+        : resolveValue(entry, action.target_group_arn, expressionReferences(config?.target_group_arn), targetTypes);
+      // A set can be reordered after evaluation, so never infer a link from a partially sensitive set.
+      const references = hasUnknownArn && !isSensitive(entry, ...groupsPath)
+        ? array(config?.forward?.[0]?.target_group).flatMap(group => expressionReferences(group?.arn))
+        : [];
+      const inferredGroups = resolveValue(entry, null, references, targetTypes, true);
+      for (const { candidate, inferred } of [...direct, ...inferredGroups]) {
+        if (!targets.has(candidate)) targets.set(candidate, inferred ? 'Terraform reference · target group' : 'Forwards to');
+      }
+      for (const [target, label] of targets) connect(entry, target, label);
     }
   }
 
@@ -339,7 +341,7 @@ function buildGraph(entries) {
     }
   }
 
-  return { nodes: layoutTerraformResources(nodes, edges), edges };
+  return { nodes: layoutPlanningNodes(nodes, edges), edges };
 }
 
 function planName(fileName, timestamp) {

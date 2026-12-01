@@ -1,4 +1,4 @@
-import { graphRegions, sameScanSource } from './liveRegions.mjs';
+import { graphRegions, sameScanSource, splitLiveGraphId } from './liveRegions.mjs';
 
 export function savedScanComparisonIssue(selected, displayed) {
   if (!selected) return '';
@@ -22,6 +22,49 @@ function byId(items) {
   return new Map((Array.isArray(items) ? items : [])
     .filter((item) => typeof item?.data?.id === 'string' && item.data.id)
     .map((item) => [item.data.id, item.data]));
+}
+
+function registrationKeys(nodes) {
+  const byKey = new Map();
+  const ambiguous = new Set();
+  for (const [id, data] of nodes) {
+    const { region, localId } = splitLiveGraphId(id);
+    const registration = /^(target_(?:ec2|ip|lambda|alb)-.+-(?:default|\d+))-\d+$/.exec(localId);
+    if (!registration) continue;
+    const key = JSON.stringify(['target', region, registration[1], data.details?.['Availability Zone'] ?? '']);
+    if (byKey.has(key)) ambiguous.add(key);
+    else byKey.set(key, id);
+  }
+  return new Map([...byKey].filter(([key]) => !ambiguous.has(key)).map(([key, id]) => [id, key]));
+}
+
+function indexGraph(graph) {
+  const nodes = byId(graph?.nodes);
+  const registrations = registrationKeys(nodes);
+  const index = (items, identity) => new Map([...items].map(([id, data]) => {
+    const fields = identity(data) ?? data;
+    return [JSON.stringify(['id', fields.id]), { data, fields }];
+  }));
+  return {
+    nodes: index(nodes, data => {
+      const key = registrations.get(data.id);
+      return key ? { ...data, id: key } : null;
+    }),
+    edges: index(byId(graph?.edges), data => {
+      const { localId } = splitLiveGraphId(data.id);
+      if (localId.startsWith('edge-target-group-target-')) {
+        const target = registrations.get(data.target);
+        if (target) return { ...data, id: JSON.stringify(['registration', data.source, target]), target };
+      } else if (/^edge-route-rtb-[a-z0-9]+-\d+-/.test(localId) && typeof data.label === 'string') {
+        if (data.label !== 'routes unspecified destination to target') {
+          return { ...data, id: JSON.stringify(['vpc-route', data.source, data.label]) };
+        }
+      } else if (/^edge-transit-gateway-route-tgw-rtb-[a-z0-9]+-\d+-\d+-/.test(localId)) {
+        return { ...data, id: JSON.stringify(['transit-route', data.source, data.target, data.label]) };
+      }
+      return null;
+    })
+  };
 }
 
 function stableValue(value) {
@@ -98,33 +141,40 @@ function itemRegions(data, graph, kind) {
     .map((id) => regionOf({ id }, graph)))];
 }
 
-function compareItems(previousGraph, currentGraph, kind) {
-  const before = byId(previousGraph?.[kind]);
-  const after = byId(currentGraph?.[kind]);
+function compareItems(previousGraph, currentGraph, before, after, kind) {
   const added = [];
   const removed = [];
   const changed = [];
   const uncertain = [];
   for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const oldData = before.get(id);
-    const newData = after.get(id);
+    const oldItem = before.get(id);
+    const newItem = after.get(id);
+    const oldData = oldItem?.data;
+    const newData = newItem?.data;
     const data = newData || oldData;
-    const regions = itemRegions(data, newData ? currentGraph : previousGraph, kind);
+    const regions = [
+      ...(oldData ? itemRegions(oldData, previousGraph, kind) : []),
+      ...(newData ? itemRegions(newData, currentGraph, kind) : [])
+    ];
     const type = kind === 'edges' ? '' : typeOf(data);
     const edge = kind === 'edges';
     if (regions.some((region) => !comparable(previousGraph, region, type, edge) || !comparable(currentGraph, region, type, edge))) {
       uncertain.push(data);
     } else if (!oldData) added.push(newData);
     else if (!newData) removed.push(oldData);
-    else if (JSON.stringify(stableValue(oldData)) !== JSON.stringify(stableValue(newData))) changed.push({ before: oldData, after: newData });
+    else if (JSON.stringify(stableValue(oldItem.fields)) !== JSON.stringify(stableValue(newItem.fields))) {
+      changed.push({ before: oldData, after: newData });
+    }
   }
   return { added, removed, changed, uncertain };
 }
 
 export function compareTopologySnapshots(previous, current) {
+  const before = indexGraph(previous);
+  const after = indexGraph(current);
   return {
-    nodes: compareItems(previous, current, 'nodes'),
-    edges: compareItems(previous, current, 'edges')
+    nodes: compareItems(previous, current, before.nodes, after.nodes, 'nodes'),
+    edges: compareItems(previous, current, before.edges, after.edges, 'edges')
   };
 }
 

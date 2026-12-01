@@ -112,3 +112,61 @@ test('exposes relationship endpoint changes using readable field labels', () => 
     { id: 'edge-1', source: 'vpc-1', target: 'subnet-2' }
   ).map(({ label, before, after }) => [label, before, after]), [['To', 'subnet-1', 'subnet-2']]);
 });
+
+const elbGroup = 'arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/app/0123456789abcdef';
+function elbRegistrations(records) {
+  return {
+    nodes: records.map(({ ip, zone, health }, index) => ({ data: {
+      id: `target_ip-${elbGroup}-${ip}-443-${index}`, label: ip, type: 'target_ip',
+      details: { 'Availability Zone': zone, 'Health state': health, 'Target port': '443' }
+    } })),
+    edges: records.map(({ ip, health }, index) => ({ data: {
+      id: `edge-target-group-target-${elbGroup}-${index}-${ip}`, source: `target_group-${elbGroup}`,
+      target: `target_ip-${elbGroup}-${ip}-443-${index}`, label: `registers IP target (443 / ${health})`
+    } }))
+  };
+}
+
+test('target health enumeration order alone does not create changes', () => {
+  const records = [
+    { ip:'10.1.1.2', zone:'us-east-1a', health:'healthy' },
+    { ip:'10.1.1.2', zone:'us-east-1b', health:'unhealthy' },
+    { ip:'10.1.1.3', zone:'us-east-1b', health:'healthy' }
+  ];
+  assert.equal(snapshotChangeCount(compareTopologySnapshots(
+    elbRegistrations(records), elbRegistrations(records.slice().reverse())
+  )), 0);
+});
+
+test('detects one target removal and a remaining target health change after reindexing', () => {
+  const first = { ip:'10.1.1.2', zone:'us-east-1a', health:'healthy' };
+  const second = { ip:'10.1.1.3', zone:'us-east-1b', health:'healthy' };
+  const diff = compareTopologySnapshots(elbRegistrations([first, second]), elbRegistrations([
+    { ...second, health:'unhealthy' }
+  ]));
+  assert.deepEqual(diff.nodes.removed.map(node => node.label), ['10.1.1.2']);
+  assert.deepEqual(diff.nodes.changed.map(({ after }) => after.label), ['10.1.1.3']);
+  assert.equal(diff.nodes.added.length, 0);
+  assert.equal(diff.edges.removed.length, 1);
+  assert.equal(diff.edges.changed.length, 1);
+  assert.equal(diff.edges.added.length, 0);
+});
+
+function numberedRoutes(routeIndexes, target = 'igw-igw-01') {
+  const [vpcIndex, tgwIndex] = routeIndexes;
+  return { edges: [
+    { data: { id:`us-east-1::edge-route-rtb-123-${vpcIndex}-${target}`,
+      source:'us-east-1::route_table-rtb-123', target:`us-east-1::${target}`, label:'routes 0.0.0.0/0 to target' } },
+    { data: { id:`us-east-1::edge-transit-gateway-route-tgw-rtb-22-${tgwIndex}-0-tgw-attach-1`,
+      source:'us-east-1::transit_gateway_route_table-tgw-rtb-22',
+      target:'us-east-1::transit_gateway_attachment-tgw-attach-1', label:'routes 10.0.0.0/16 to attachment' } }
+  ] };
+}
+
+test('VPC and Transit Gateway route order changes are ignored and a changed destination target is detected', () => {
+  const before = numberedRoutes([1,2]);
+  assert.equal(snapshotChangeCount(compareTopologySnapshots(before, numberedRoutes([2,1]))), 0);
+  const diff = compareTopologySnapshots(before, numberedRoutes([2,1], 'nat-nat-02'));
+  assert.equal(snapshotChangeCount(diff), 1);
+  assert.equal(diff.edges.changed[0]?.after.target, 'us-east-1::nat-nat-02');
+});

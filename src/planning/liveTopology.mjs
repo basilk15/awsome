@@ -118,6 +118,25 @@ function normalizeLiveEdges(graph, nodeIdMap, nodeRegionMap, context) {
   });
 }
 
+function layoutPlanningGrid(nodes, canvasSize) {
+  const margin = 50;
+  const gap = 24;
+  const usableSize = canvasSize - margin * 2;
+  const preferredColumns = Math.min(Math.ceil(Math.sqrt(nodes.length)), Math.floor(usableSize / (DEFAULT_NODE_WIDTH + gap)));
+  const maxColumns = Math.max(1, Math.floor(usableSize / DEFAULT_NODE_WIDTH));
+  const maxRows = Math.max(1, Math.floor(usableSize / DEFAULT_NODE_HEIGHT));
+  const columns = Math.min(maxColumns, Math.max(preferredColumns, Math.ceil(nodes.length / maxRows)));
+  const rows = Math.ceil(nodes.length / columns);
+  const xStep = Math.min(DEFAULT_NODE_WIDTH + gap, (usableSize - DEFAULT_NODE_WIDTH) / Math.max(1, columns - 1));
+  const yStep = Math.min(DEFAULT_NODE_HEIGHT + gap, (usableSize - DEFAULT_NODE_HEIGHT) / Math.max(1, rows - 1));
+
+  return nodes.map((node, index) => ({
+    ...node,
+    x: Math.round(margin + (index % columns) * xStep),
+    y: Math.round(margin + Math.floor(index / columns) * yStep)
+  }));
+}
+
 export function layoutPlanningNodes(nodes, edges, canvasSize = PLANNING_CANVAS_SIZE) {
   const orderedNodes = [...nodes].sort((left, right) => left.id.localeCompare(right.id));
   const nodeIds = new Set(orderedNodes.map((node) => node.id));
@@ -164,12 +183,14 @@ export function layoutPlanningNodes(nodes, edges, canvasSize = PLANNING_CANVAS_S
   const maxRank = Math.max(0, ...layers.keys());
   const usableX = Math.max(0, canvasSize - (marginX * 2) - DEFAULT_NODE_WIDTH);
   const usableY = Math.max(0, canvasSize - (marginY * 2) - DEFAULT_NODE_HEIGHT);
+  const xStep = maxRank ? Math.min(260, usableX / maxRank) : 0;
+  if (maxRank && xStep < DEFAULT_NODE_WIDTH) return layoutPlanningGrid(nodes, canvasSize);
   const positions = new Map();
 
   for (const [rank, layerNodes] of [...layers.entries()].sort(([a], [b]) => a - b)) {
-    const xStep = maxRank ? Math.min(260, usableX / maxRank) : 0;
     const x = marginX + (xStep * rank);
     const yStep = layerNodes.length > 1 ? Math.min(150, usableY / (layerNodes.length - 1)) : 0;
+    if (layerNodes.length > 1 && yStep < DEFAULT_NODE_HEIGHT) return layoutPlanningGrid(nodes, canvasSize);
     layerNodes.forEach((node, index) => {
       positions.set(node.id, {
         x: Math.round(Math.min(canvasSize - DEFAULT_NODE_WIDTH - 10, Math.max(10, x))),
@@ -230,12 +251,82 @@ function importedNodeIdentity(node) {
   return `${cleanString(node.profile)}\u0000${cleanString(node.region)}\u0000${resourceIdentity}`;
 }
 
+function importedRegistrationIdentity(node) {
+  if (node?.provenance !== IMPORTED_FROM_LIVE) return '';
+  const { localId } = splitLiveGraphId(cleanString(node.liveNodeId));
+  // A registration ID ends in its port (or “default”) followed by the AWS list index.
+  const registration = /^(target_(?:ec2|ip|lambda|alb)-.+-(?:default|\d+))-\d+$/.exec(localId);
+  return registration ? JSON.stringify([cleanString(node.profile), cleanString(node.region), registration[1]]) : '';
+}
+
+function indexUniqueIds(items, identify) {
+  const ids = new Map();
+  for (const item of items) {
+    const key = identify(item);
+    if (key) ids.set(key, ids.has(key) ? null : item.id);
+  }
+  return ids;
+}
+
+function importedEdgeSource(edge) {
+  const { region, localId } = splitLiveGraphId(cleanString(edge.sourceEdgeId));
+  return { region: region || cleanString(edge.region), localId };
+}
+
 function importedEdgeIdentity(edge) {
   if (edge?.provenance !== IMPORTED_FROM_LIVE) return '';
-  const { region, localId } = splitLiveGraphId(cleanString(edge.sourceEdgeId));
+  const { region, localId } = importedEdgeSource(edge);
   const relationshipIdentity = localId
     || `${cleanString(edge.source)}\u0000${cleanString(edge.target)}\u0000${cleanString(edge.label)}`;
-  return `${cleanString(edge.profile)}\u0000${region || cleanString(edge.region)}\u0000${relationshipIdentity}`;
+  return `${cleanString(edge.profile)}\u0000${region}\u0000${relationshipIdentity}`;
+}
+
+function importedRegistrationEdgeIdentity(edge) {
+  if (edge?.provenance !== IMPORTED_FROM_LIVE) return '';
+  const { region, localId } = importedEdgeSource(edge);
+  return localId.startsWith('edge-target-group-target-')
+    ? JSON.stringify([cleanString(edge.profile), region, edge.source, edge.target])
+    : '';
+}
+
+function legacyEdgeKey(edge, region, localId) {
+  return JSON.stringify([cleanString(edge.profile), region, edge.source, edge.target, localId]);
+}
+
+function restoreLegacyEdgeIds(existingEdges, incomingEdges) {
+  const oldLimit = 320;
+  const incomingIdentities = new Set(incomingEdges.map(importedEdgeIdentity));
+  const legacyEdges = new Map();
+  for (const edge of existingEdges) {
+    if (edge.provenance !== IMPORTED_FROM_LIVE || edge.sourceEdgeId?.length !== oldLimit
+      || incomingIdentities.has(importedEdgeIdentity(edge))) continue;
+    const { region, localId } = importedEdgeSource(edge);
+    const key = legacyEdgeKey(edge, region, localId);
+    if (!legacyEdges.has(key)) legacyEdges.set(key, []);
+    legacyEdges.get(key).push(edge);
+  }
+  if (!legacyEdges.size) return [...existingEdges];
+
+  const replacements = new Map();
+  for (const edge of incomingEdges) {
+    if (edge.provenance !== IMPORTED_FROM_LIVE) continue;
+    const { region, localId } = importedEdgeSource(edge);
+    // Single-region and multi-region scans used the same cap, including any region prefix.
+    const prefixLengths = region ? [oldLimit, oldLimit - region.length - 2] : [oldLimit];
+    const matches = prefixLengths.filter((length) => length > 0 && localId.length > length).flatMap((length) =>
+      legacyEdges.get(legacyEdgeKey(edge, region, localId.slice(0, length))) || []
+    );
+    for (const match of matches) {
+      const originalRegion = splitLiveGraphId(match.sourceEdgeId).region;
+      const sourceEdgeId = originalRegion ? `${originalRegion}::${localId}` : localId;
+      replacements.set(match, matches.length === 1 && !replacements.has(match) ? sourceEdgeId : null);
+    }
+  }
+
+  return existingEdges.map((edge) => {
+    const sourceEdgeId = replacements.get(edge);
+    return sourceEdgeId ? { ...edge, sourceEdgeId } : edge;
+  });
 }
 
 function overlapsAny(node, existingNodes) {
@@ -267,11 +358,15 @@ export function mergePlanningGraphs(existingPlan, importedPlan) {
   const nodes = [...existingNodes];
   const usedNodeIds = new Set(nodes.map((node) => node.id));
   const identityToNodeId = new Map(nodes.map((node) => [importedNodeIdentity(node), node.id]).filter(([identity]) => identity));
+  const existingRegistrations = indexUniqueIds(existingNodes, importedRegistrationIdentity);
+  const incomingRegistrations = indexUniqueIds(incomingNodes, importedRegistrationIdentity);
   const incomingIdMap = new Map();
 
   for (const incoming of incomingNodes) {
     const identity = importedNodeIdentity(incoming);
-    const existingId = identity && identityToNodeId.get(identity);
+    const registration = importedRegistrationIdentity(incoming);
+    const existingId = identityToNodeId.get(identity)
+      || (incomingRegistrations.get(registration) && existingRegistrations.get(registration));
     if (existingId) {
       incomingIdMap.set(incoming.id, existingId);
       continue;
@@ -283,16 +378,22 @@ export function mergePlanningGraphs(existingPlan, importedPlan) {
     if (identity) identityToNodeId.set(identity, id);
   }
 
-  const edges = [...existingEdges];
-  const usedEdgeIds = new Set(edges.map((edge) => edge.id));
-  const edgeIdentities = new Set(edges.map(importedEdgeIdentity).filter(Boolean));
-  for (const incoming of incomingEdges) {
+  const mappedEdges = incomingEdges.flatMap((incoming) => {
     const source = incomingIdMap.get(incoming.source);
     const target = incomingIdMap.get(incoming.target);
-    if (!source || !target) continue;
-    const edge = { ...incoming, source, target };
+    return source && target ? [{ ...incoming, source, target }] : [];
+  });
+  const edges = restoreLegacyEdgeIds(existingEdges, mappedEdges);
+  const usedEdgeIds = new Set(edges.map((edge) => edge.id));
+  const edgeIdentities = new Set(edges.map(importedEdgeIdentity).filter(Boolean));
+  const existingMemberships = indexUniqueIds(edges, importedRegistrationEdgeIdentity);
+  const incomingMemberships = indexUniqueIds(mappedEdges, importedRegistrationEdgeIdentity);
+  for (const edge of mappedEdges) {
     const identity = importedEdgeIdentity(edge);
-    if (identity && edgeIdentities.has(identity)) continue;
+    const registration = importedRegistrationEdgeIdentity(edge);
+    const existingMembership = existingMemberships.get(registration);
+    const useMembership = incomingMemberships.get(registration) && existingMembership !== null;
+    if (useMembership ? existingMembership : identity && edgeIdentities.has(identity)) continue;
     edges.push({ ...edge, id: uniqueId(edge.id, usedEdgeIds) });
     if (identity) edgeIdentities.add(identity);
   }

@@ -1,7 +1,8 @@
-use aws_config::{BehaviorVersion, Region};
+use crate::sources::load_aws_config;
+use aws_config::Region;
 use aws_sdk_ec2::{
     types::{
-        EgressOnlyInternetGateway, Instance, InternetGateway, NatGateway, RouteTable,
+        EgressOnlyInternetGateway, Filter, Instance, InternetGateway, NatGateway, RouteTable,
         SecurityGroup, Subnet, Tag, TransitGateway, TransitGatewayAttachment, TransitGatewayRoute,
         TransitGatewayRouteTable, Vpc, VpcEndpoint, VpcPeeringConnection,
     },
@@ -83,6 +84,7 @@ struct Inventory {
     internet_gateways: Vec<InternetGateway>,
     nat_gateways: Vec<NatGateway>,
     route_tables: Vec<RouteTable>,
+    route_tables_incomplete: bool,
     vpc_endpoints: Vec<VpcEndpoint>,
     vpc_peering_connections: Vec<VpcPeeringConnection>,
     egress_only_internet_gateways: Vec<EgressOnlyInternetGateway>,
@@ -158,22 +160,44 @@ impl GraphBuilder {
     }
 }
 
-/// Keeps a topology load useful when AWS denies or temporarily fails one inventory API.
-/// Configuration and task failures are intentionally handled by their callers instead.
-fn retain_inventory<T: Default>(
-    inventory_name: &str,
-    result: Result<T, String>,
-    warnings: &mut Vec<String>,
-) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => {
-            warnings.push(format!(
-                "{inventory_name} inventory is unavailable; the topology may be incomplete. {error}"
-            ));
-            T::default()
-        }
+struct PaginatedInventory<T> {
+    resources: Vec<T>,
+    issue: Option<PaginationIssue>,
+}
+
+struct PaginationIssue {
+    message: String,
+    first_page_failed: bool,
+}
+
+enum PageFailure<T> {
+    RequestFailed(String),
+    Truncated { resources: Vec<T>, message: String },
+}
+
+impl<T> From<String> for PageFailure<T> {
+    fn from(message: String) -> Self {
+        Self::RequestFailed(message)
     }
+}
+
+fn retain_inventory<T>(
+    inventory_name: &str,
+    inventory: PaginatedInventory<T>,
+    warnings: &mut Vec<String>,
+) -> Vec<T> {
+    if let Some(issue) = inventory.issue {
+        let status = if issue.first_page_failed {
+            "unavailable"
+        } else {
+            "only partially available"
+        };
+        warnings.push(format!(
+            "{inventory_name} inventory is {status}. The topology may be incomplete. {}",
+            issue.message
+        ));
+    }
+    inventory.resources
 }
 
 fn require_inventory_success(failures: &[bool], first_error: &str) -> Result<(), String> {
@@ -239,33 +263,54 @@ fn yes_no(value: Option<bool>) -> Option<String> {
     value.map(|value| if value { "Yes" } else { "No" }.to_owned())
 }
 
-async fn paginate<T, F, Fut>(mut fetch_page: F) -> Result<Vec<T>, String>
+async fn paginate<T, F, Fut>(mut fetch_page: F) -> PaginatedInventory<T>
 where
     F: FnMut(Option<String>) -> Fut,
-    Fut: Future<Output = Result<(Vec<T>, Option<String>), String>>,
+    Fut: Future<Output = Result<(Vec<T>, Option<String>), PageFailure<T>>>,
 {
     let mut resources = Vec::new();
     let mut token = None;
     let mut seen_tokens = BTreeSet::new();
 
-    loop {
-        let (mut page_resources, next_token) = fetch_page(token.clone()).await?;
+    let issue = loop {
+        let (mut page_resources, next_token) = match fetch_page(token.clone()).await {
+            Ok(page) => page,
+            Err(PageFailure::RequestFailed(message)) => {
+                break Some(PaginationIssue {
+                    message,
+                    first_page_failed: token.is_none(),
+                });
+            }
+            Err(PageFailure::Truncated {
+                resources: mut page_resources,
+                message,
+            }) => {
+                resources.append(&mut page_resources);
+                break Some(PaginationIssue {
+                    message,
+                    first_page_failed: false,
+                });
+            }
+        };
         resources.append(&mut page_resources);
         match next_token {
             Some(next) => {
                 if !seen_tokens.insert(next.clone()) {
-                    return Err(format!(
-                        "AWS returned a repeated pagination token ({next}); stopped to avoid an infinite loop"
-                    ));
+                    break Some(PaginationIssue {
+                        message: "AWS returned a repeated pagination token. Pagination stopped."
+                            .to_owned(),
+                        first_page_failed: false,
+                    });
                 }
                 token = Some(next);
             }
-            None => return Ok(resources),
+            None => break None,
         }
-    }
+    };
+    PaginatedInventory { resources, issue }
 }
 
-async fn list_vpcs(client: &Ec2Client) -> Result<Vec<Vpc>, String> {
+async fn list_vpcs(client: &Ec2Client) -> PaginatedInventory<Vpc> {
     paginate(|next_token| async move {
         let page = client
             .describe_vpcs()
@@ -278,7 +323,7 @@ async fn list_vpcs(client: &Ec2Client) -> Result<Vec<Vpc>, String> {
     .await
 }
 
-async fn list_subnets(client: &Ec2Client) -> Result<Vec<Subnet>, String> {
+async fn list_subnets(client: &Ec2Client) -> PaginatedInventory<Subnet> {
     paginate(|next_token| async move {
         let page = client
             .describe_subnets()
@@ -294,7 +339,7 @@ async fn list_subnets(client: &Ec2Client) -> Result<Vec<Subnet>, String> {
     .await
 }
 
-async fn list_instances(client: &Ec2Client) -> Result<Vec<Instance>, String> {
+async fn list_instances(client: &Ec2Client) -> PaginatedInventory<Instance> {
     paginate(|next_token| async move {
         let page = client
             .describe_instances()
@@ -312,7 +357,7 @@ async fn list_instances(client: &Ec2Client) -> Result<Vec<Instance>, String> {
     .await
 }
 
-async fn list_security_groups(client: &Ec2Client) -> Result<Vec<SecurityGroup>, String> {
+async fn list_security_groups(client: &Ec2Client) -> PaginatedInventory<SecurityGroup> {
     paginate(|next_token| async move {
         let page = client
             .describe_security_groups()
@@ -328,7 +373,7 @@ async fn list_security_groups(client: &Ec2Client) -> Result<Vec<SecurityGroup>, 
     .await
 }
 
-async fn list_internet_gateways(client: &Ec2Client) -> Result<Vec<InternetGateway>, String> {
+async fn list_internet_gateways(client: &Ec2Client) -> PaginatedInventory<InternetGateway> {
     paginate(|next_token| async move {
         let page = client
             .describe_internet_gateways()
@@ -344,7 +389,7 @@ async fn list_internet_gateways(client: &Ec2Client) -> Result<Vec<InternetGatewa
     .await
 }
 
-async fn list_nat_gateways(client: &Ec2Client) -> Result<Vec<NatGateway>, String> {
+async fn list_nat_gateways(client: &Ec2Client) -> PaginatedInventory<NatGateway> {
     paginate(|next_token| async move {
         let page = client
             .describe_nat_gateways()
@@ -360,7 +405,7 @@ async fn list_nat_gateways(client: &Ec2Client) -> Result<Vec<NatGateway>, String
     .await
 }
 
-async fn list_route_tables(client: &Ec2Client) -> Result<Vec<RouteTable>, String> {
+async fn list_route_tables(client: &Ec2Client) -> PaginatedInventory<RouteTable> {
     paginate(|next_token| async move {
         let page = client
             .describe_route_tables()
@@ -376,7 +421,7 @@ async fn list_route_tables(client: &Ec2Client) -> Result<Vec<RouteTable>, String
     .await
 }
 
-async fn list_vpc_endpoints(client: &Ec2Client) -> Result<Vec<VpcEndpoint>, String> {
+async fn list_vpc_endpoints(client: &Ec2Client) -> PaginatedInventory<VpcEndpoint> {
     paginate(|next_token| async move {
         let page = client
             .describe_vpc_endpoints()
@@ -394,7 +439,7 @@ async fn list_vpc_endpoints(client: &Ec2Client) -> Result<Vec<VpcEndpoint>, Stri
 
 async fn list_vpc_peering_connections(
     client: &Ec2Client,
-) -> Result<Vec<VpcPeeringConnection>, String> {
+) -> PaginatedInventory<VpcPeeringConnection> {
     paginate(|next_token| async move {
         let page = client
             .describe_vpc_peering_connections()
@@ -412,7 +457,7 @@ async fn list_vpc_peering_connections(
 
 async fn list_egress_only_internet_gateways(
     client: &Ec2Client,
-) -> Result<Vec<EgressOnlyInternetGateway>, String> {
+) -> PaginatedInventory<EgressOnlyInternetGateway> {
     paginate(|next_token| async move {
         let page = client
             .describe_egress_only_internet_gateways()
@@ -428,7 +473,7 @@ async fn list_egress_only_internet_gateways(
     .await
 }
 
-async fn list_transit_gateways(client: &Ec2Client) -> Result<Vec<TransitGateway>, String> {
+async fn list_transit_gateways(client: &Ec2Client) -> PaginatedInventory<TransitGateway> {
     paginate(|next_token| async move {
         let page = client
             .describe_transit_gateways()
@@ -446,7 +491,7 @@ async fn list_transit_gateways(client: &Ec2Client) -> Result<Vec<TransitGateway>
 
 async fn list_transit_gateway_attachments(
     client: &Ec2Client,
-) -> Result<Vec<TransitGatewayAttachment>, String> {
+) -> PaginatedInventory<TransitGatewayAttachment> {
     paginate(|next_token| async move {
         let page = client
             .describe_transit_gateway_attachments()
@@ -464,7 +509,7 @@ async fn list_transit_gateway_attachments(
 
 async fn list_transit_gateway_route_tables(
     client: &Ec2Client,
-) -> Result<Vec<TransitGatewayRouteTable>, String> {
+) -> PaginatedInventory<TransitGatewayRouteTable> {
     paginate(|next_token| async move {
         let page = client
             .describe_transit_gateway_route_tables()
@@ -491,10 +536,11 @@ async fn list_transit_gateway_routes(
         let Some(route_table_id) = route_table.transit_gateway_route_table_id() else {
             continue;
         };
-        match paginate(|next_token| async move {
+        let inventory = paginate(|next_token| async move {
             let page = client
                 .search_transit_gateway_routes()
                 .transit_gateway_route_table_id(route_table_id)
+                .filters(Filter::builder().name("state").values("active").values("blackhole").build())
                 .set_next_token(next_token)
                 .send()
                 .await
@@ -503,24 +549,31 @@ async fn list_transit_gateway_routes(
                         "could not list routes for transit gateway route table {route_table_id}: {error}"
                     )
                 })?;
-            Ok((page.routes().to_vec(), page.next_token().map(str::to_owned)))
-        })
-        .await
-        {
-            Ok(routes) => {
-                routes_by_table.insert(route_table_id.to_owned(), routes);
+            let resources = page.routes().to_vec();
+            let next_token = page.next_token().filter(|token| !token.is_empty()).map(str::to_owned);
+            if page.additional_routes_available() == Some(true) && next_token.is_none() {
+                return Err(PageFailure::Truncated {
+                    resources,
+                    message: "AWS reports additional routes without a continuation token.".to_owned(),
+                });
             }
-            Err(error) => warnings.push(format!(
-                "transit gateway route inventory is unavailable for {route_table_id}; \
-                 transit route connections may be incomplete. {error}"
-            )),
-        }
+            Ok((resources, next_token))
+        })
+        .await;
+        routes_by_table.insert(
+            route_table_id.to_owned(),
+            retain_inventory(
+                &format!("transit gateway route for {route_table_id}"),
+                inventory,
+                &mut warnings,
+            ),
+        );
     }
 
     (routes_by_table, warnings)
 }
 
-async fn list_db_instances(client: &RdsClient) -> Result<Vec<DbInstance>, String> {
+async fn list_db_instances(client: &RdsClient) -> PaginatedInventory<DbInstance> {
     paginate(|marker| async move {
         let page = client
             .describe_db_instances()
@@ -536,7 +589,7 @@ async fn list_db_instances(client: &RdsClient) -> Result<Vec<DbInstance>, String
     .await
 }
 
-async fn list_load_balancers(client: &Elbv2Client) -> Result<Vec<LoadBalancer>, String> {
+async fn list_load_balancers(client: &Elbv2Client) -> PaginatedInventory<LoadBalancer> {
     paginate(|marker| async move {
         let page = client
             .describe_load_balancers()
@@ -552,7 +605,7 @@ async fn list_load_balancers(client: &Elbv2Client) -> Result<Vec<LoadBalancer>, 
     .await
 }
 
-async fn list_target_groups(client: &Elbv2Client) -> Result<Vec<TargetGroup>, String> {
+async fn list_target_groups(client: &Elbv2Client) -> PaginatedInventory<TargetGroup> {
     paginate(|marker| async move {
         let page = client
             .describe_target_groups()
@@ -587,12 +640,13 @@ async fn list_listeners(
     let mut listeners = Vec::new();
     let mut warnings = Vec::new();
     while let Some(result) = requests.join_next().await {
-        match result.map_err(|error| format!("ELBv2 listener inventory task failed: {error}"))? {
-            Ok(mut found) => listeners.append(&mut found),
-            Err(error) => warnings.push(format!(
-                "ELBv2 listeners are unavailable for one load balancer; its routing paths may be incomplete. {error}"
-            )),
-        }
+        let (arn, inventory) =
+            result.map_err(|error| format!("ELBv2 listener inventory task failed: {error}"))?;
+        listeners.extend(retain_inventory(
+            &format!("ELBv2 listener for {arn}"),
+            inventory,
+            &mut warnings,
+        ));
         if let Some(arn) = arns.next() {
             spawn_listener_request(&mut requests, client.clone(), arn);
         }
@@ -601,12 +655,12 @@ async fn list_listeners(
 }
 
 fn spawn_listener_request(
-    requests: &mut tokio::task::JoinSet<Result<Vec<Listener>, String>>,
+    requests: &mut tokio::task::JoinSet<(String, PaginatedInventory<Listener>)>,
     client: Elbv2Client,
     load_balancer_arn: String,
 ) {
     requests.spawn(async move {
-        paginate(|marker| async {
+        let inventory = paginate(|marker| async {
             let page = client
                 .describe_listeners()
                 .load_balancer_arn(&load_balancer_arn)
@@ -621,7 +675,8 @@ fn spawn_listener_request(
                 page.next_marker().map(str::to_owned),
             ))
         })
-        .await
+        .await;
+        (load_balancer_arn, inventory)
     });
 }
 
@@ -643,12 +698,14 @@ async fn list_listener_rules(
     let mut rules = BTreeMap::new();
     let mut warnings = Vec::new();
     while let Some(result) = requests.join_next().await {
-        match result.map_err(|error| format!("ELBv2 rule inventory task failed: {error}"))? {
-            Ok((arn, found)) => { rules.insert(arn, found); }
-            Err(error) => warnings.push(format!(
-                "ELBv2 rules are unavailable for one listener; custom routing paths may be incomplete. {error}"
-            )),
-        }
+        let (arn, inventory) =
+            result.map_err(|error| format!("ELBv2 rule inventory task failed: {error}"))?;
+        let found = retain_inventory(
+            &format!("ELBv2 listener rule for {arn}"),
+            inventory,
+            &mut warnings,
+        );
+        rules.insert(arn, found);
         if let Some(arn) = arns.next() {
             spawn_rule_request(&mut requests, client.clone(), arn);
         }
@@ -657,12 +714,12 @@ async fn list_listener_rules(
 }
 
 fn spawn_rule_request(
-    requests: &mut tokio::task::JoinSet<Result<(String, Vec<Rule>), String>>,
+    requests: &mut tokio::task::JoinSet<(String, PaginatedInventory<Rule>)>,
     client: Elbv2Client,
     listener_arn: String,
 ) {
     requests.spawn(async move {
-        let rules = paginate(|marker| async {
+        let inventory = paginate(|marker| async {
             let page = client
                 .describe_rules()
                 .listener_arn(&listener_arn)
@@ -672,8 +729,8 @@ fn spawn_rule_request(
                 .map_err(|error| format!("could not list rules for {listener_arn}: {error}"))?;
             Ok((page.rules().to_vec(), page.next_marker().map(str::to_owned)))
         })
-        .await?;
-        Ok((listener_arn, rules))
+        .await;
+        (listener_arn, inventory)
     });
 }
 
@@ -745,7 +802,7 @@ fn spawn_target_health_request(
     });
 }
 
-fn build_graph(inventory: Inventory) -> Graph {
+fn build_graph(inventory: Inventory, region: &str) -> Graph {
     let mut graph = GraphBuilder::default();
 
     for vpc in &inventory.vpcs {
@@ -1331,11 +1388,11 @@ fn build_graph(inventory: Inventory) -> Graph {
         }
     }
 
-    add_inventory_edges(&mut graph, &inventory);
+    add_inventory_edges(&mut graph, &inventory, region);
     graph.finish()
 }
 
-fn add_inventory_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
+fn add_inventory_edges(graph: &mut GraphBuilder, inventory: &Inventory, region: &str) {
     for subnet in &inventory.subnets {
         if let (Some(subnet_id), Some(vpc_id)) = (subnet.subnet_id(), subnet.vpc_id()) {
             graph.add_edge(
@@ -1449,7 +1506,7 @@ fn add_inventory_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
         }
     }
 
-    add_extended_network_edges(graph, inventory);
+    add_extended_network_edges(graph, inventory, region);
     add_route_table_edges(graph, inventory);
 
     for load_balancer in &inventory.load_balancers {
@@ -1493,7 +1550,7 @@ fn add_inventory_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
     add_load_balancer_target_topology(graph, inventory);
 }
 
-fn add_extended_network_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
+fn add_extended_network_edges(graph: &mut GraphBuilder, inventory: &Inventory, region: &str) {
     for endpoint in &inventory.vpc_endpoints {
         let Some(endpoint_id) = endpoint.vpc_endpoint_id() else {
             continue;
@@ -1542,6 +1599,10 @@ fn add_extended_network_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
         let connection_node = format!("vpc_peering-{connection_id}");
         if let Some(vpc_id) = connection
             .requester_vpc_info()
+            .filter(|info| {
+                info.region()
+                    .is_none_or(|peer_region| peer_region == region)
+            })
             .and_then(|info| info.vpc_id())
         {
             graph.add_edge(
@@ -1553,6 +1614,10 @@ fn add_extended_network_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
         }
         if let Some(vpc_id) = connection
             .accepter_vpc_info()
+            .filter(|info| {
+                info.region()
+                    .is_none_or(|peer_region| peer_region == region)
+            })
             .and_then(|info| info.vpc_id())
         {
             graph.add_edge(
@@ -2045,10 +2110,11 @@ fn add_route_table_edges(graph: &mut GraphBuilder, inventory: &Inventory) {
                 );
             }
         }
-        if route_table
-            .associations()
-            .iter()
-            .any(|association| association.main() == Some(true))
+        if !inventory.route_tables_incomplete
+            && route_table
+                .associations()
+                .iter()
+                .any(|association| association.main() == Some(true))
         {
             if let Some(vpc_id) = route_table.vpc_id() {
                 for subnet in inventory.subnets.iter().filter(|subnet| {
@@ -2150,22 +2216,13 @@ pub(crate) async fn fetch_topology(
     region: String,
     progress: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<Graph, String> {
-    let profile = if profile.trim().is_empty() {
-        "default"
-    } else {
-        profile.trim()
-    };
     let region = if region.trim().is_empty() {
         "me-south-1"
     } else {
         region.trim()
     };
 
-    let sdk_config = aws_config::defaults(BehaviorVersion::latest())
-        .profile_name(profile)
-        .region(Region::new(region.to_owned()))
-        .load()
-        .await;
+    let sdk_config = load_aws_config(&profile, Some(Region::new(region.to_owned()))).await;
     progress("AWS credentials ready");
 
     let ec2 = Ec2Client::new(&sdk_config);
@@ -2220,34 +2277,33 @@ pub(crate) async fn fetch_topology(
         tracked("target groups", progress, list_target_groups(&elbv2)),
     );
 
-    let failures = [
-        vpcs_result.is_err(),
-        subnets_result.is_err(),
-        instances_result.is_err(),
-        security_groups_result.is_err(),
-        rds_instances_result.is_err(),
-        internet_gateways_result.is_err(),
-        nat_gateways_result.is_err(),
-        route_tables_result.is_err(),
-        vpc_endpoints_result.is_err(),
-        vpc_peering_connections_result.is_err(),
-        egress_only_internet_gateways_result.is_err(),
-        transit_gateways_result.is_err(),
-        transit_gateway_attachments_result.is_err(),
-        transit_gateway_route_tables_result.is_err(),
-        load_balancers_result.is_err(),
-        target_groups_result.is_err(),
+    let issues = [
+        vpcs_result.issue.as_ref(),
+        subnets_result.issue.as_ref(),
+        instances_result.issue.as_ref(),
+        security_groups_result.issue.as_ref(),
+        rds_instances_result.issue.as_ref(),
+        internet_gateways_result.issue.as_ref(),
+        nat_gateways_result.issue.as_ref(),
+        route_tables_result.issue.as_ref(),
+        vpc_endpoints_result.issue.as_ref(),
+        vpc_peering_connections_result.issue.as_ref(),
+        egress_only_internet_gateways_result.issue.as_ref(),
+        transit_gateways_result.issue.as_ref(),
+        transit_gateway_attachments_result.issue.as_ref(),
+        transit_gateway_route_tables_result.issue.as_ref(),
+        load_balancers_result.issue.as_ref(),
+        target_groups_result.issue.as_ref(),
     ];
+    let failures = issues.map(|issue| issue.is_some_and(|issue| issue.first_page_failed));
     require_inventory_success(
         &failures,
-        vpcs_result
-            .as_ref()
-            .err()
-            .map(String::as_str)
+        issues[0]
+            .map(|issue| issue.message.as_str())
             .unwrap_or("AWS inventory unavailable"),
     )?;
 
-    let mut unavailable_types = unavailable_inventory_types(&failures);
+    let mut unavailable_types = unavailable_inventory_types(&issues.map(|issue| issue.is_some()));
 
     let mut warnings = Vec::new();
     let vpcs = retain_inventory("VPC", vpcs_result, &mut warnings);
@@ -2258,6 +2314,7 @@ pub(crate) async fn fetch_topology(
     let internet_gateways =
         retain_inventory("internet gateway", internet_gateways_result, &mut warnings);
     let nat_gateways = retain_inventory("NAT gateway", nat_gateways_result, &mut warnings);
+    let route_tables_incomplete = route_tables_result.issue.is_some();
     let route_tables = retain_inventory("route table", route_tables_result, &mut warnings);
     let vpc_endpoints = retain_inventory("VPC endpoint", vpc_endpoints_result, &mut warnings);
     let vpc_peering_connections = retain_inventory(
@@ -2330,7 +2387,7 @@ pub(crate) async fn fetch_topology(
     }
     warnings.extend(rule_warnings);
 
-    let mut graph = build_graph(Inventory {
+    let inventory = Inventory {
         vpcs,
         subnets,
         instances,
@@ -2339,6 +2396,7 @@ pub(crate) async fn fetch_topology(
         internet_gateways,
         nat_gateways,
         route_tables,
+        route_tables_incomplete,
         vpc_endpoints,
         vpc_peering_connections,
         egress_only_internet_gateways,
@@ -2351,7 +2409,8 @@ pub(crate) async fn fetch_topology(
         listener_rules,
         target_groups,
         target_health,
-    });
+    };
+    let mut graph = build_graph(inventory, region);
     graph.warnings = warnings;
     graph.regions = vec![region.to_owned()];
     graph.coverage = vec![RegionCoverage {
@@ -2549,47 +2608,70 @@ mod tests {
             .any(|coverage| coverage.region == "eu-west-1" && coverage.failed));
     }
 
+    fn peering_inventory_with_local_id_collision() -> Inventory {
+        Inventory {
+            vpcs: vec![
+                Vpc::builder().vpc_id("vpc-east").build(),
+                Vpc::builder().vpc_id("vpc-west").build(),
+            ],
+            vpc_peering_connections: vec![VpcPeeringConnection::builder()
+                .vpc_peering_connection_id("pcx-1")
+                .requester_vpc_info(
+                    VpcPeeringConnectionVpcInfo::builder()
+                        .vpc_id("vpc-east")
+                        .region("us-east-1")
+                        .build(),
+                )
+                .accepter_vpc_info(
+                    VpcPeeringConnectionVpcInfo::builder()
+                        .vpc_id("vpc-west")
+                        .region("us-west-2")
+                        .build(),
+                )
+                .build()],
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn merging_regions_restores_peering_link_to_remote_vpc() {
-        let mut east = GraphBuilder::default();
-        east.add_node("vpc-east", "East VPC", "vpc", BTreeMap::new());
-        east.add_node("vpc-west", "Same ID in East", "vpc", BTreeMap::new());
-        east.add_node(
-            "vpc_peering-pcx-1",
-            "pcx-1",
-            "vpc_peering",
-            BTreeMap::from([
-                ("Requester VPC".to_owned(), "east".to_owned()),
-                ("Requester Region".to_owned(), "us-east-1".to_owned()),
-                ("Accepter VPC".to_owned(), "west".to_owned()),
-                ("Accepter Region".to_owned(), "us-west-2".to_owned()),
-            ]),
+    fn merging_regions_links_peering_to_the_region_returned_by_aws() {
+        let east = build_graph(peering_inventory_with_local_id_collision(), "us-east-1");
+        let west = build_graph(
+            Inventory {
+                vpcs: vec![Vpc::builder().vpc_id("vpc-west").build()],
+                ..Default::default()
+            },
+            "us-west-2",
         );
-        east.add_edge(
-            "edge-local",
-            "vpc-east",
-            "vpc_peering-pcx-1",
-            "requests VPC peering",
-        );
-        let mut west = GraphBuilder::default();
-        west.add_node("vpc-west", "West VPC", "vpc", BTreeMap::new());
         let merged = merge_region_graphs(
             vec!["us-east-1".into(), "us-west-2".into()],
-            vec![
-                ("us-east-1".into(), east.finish()),
-                ("us-west-2".into(), west.finish()),
-            ],
+            vec![("us-east-1".into(), east), ("us-west-2".into(), west)],
+            Vec::new(),
+        );
+        let accepters: Vec<_> = merged
+            .edges
+            .iter()
+            .filter(|edge| edge.data.source == "us-east-1::vpc_peering-pcx-1")
+            .map(|edge| edge.data.target.as_str())
+            .collect();
+        assert_eq!(accepters, vec!["us-west-2::vpc-vpc-west"]);
+    }
+
+    #[test]
+    fn a_single_region_does_not_link_remote_peering_to_a_local_vpc() {
+        let east = build_graph(peering_inventory_with_local_id_collision(), "us-east-1");
+        let merged = merge_region_graphs(
+            vec!["us-east-1".into()],
+            vec![("us-east-1".into(), east)],
             Vec::new(),
         );
         assert!(merged.edges.iter().any(|edge| {
-            edge.data.source == "us-east-1::vpc_peering-pcx-1"
-                && edge.data.target == "us-west-2::vpc-west"
-                && edge.data.label == "accepted by VPC"
+            edge.data.source == "vpc-vpc-east" && edge.data.target == "vpc_peering-pcx-1"
         }));
-        assert!(!merged.edges.iter().any(|edge| {
-            edge.data.source == "us-east-1::vpc_peering-pcx-1"
-                && edge.data.target == "us-east-1::vpc-west"
-        }));
+        assert!(!merged
+            .edges
+            .iter()
+            .any(|edge| edge.data.source == "vpc_peering-pcx-1"));
     }
 
     #[test]
@@ -2618,14 +2700,14 @@ mod tests {
             Ok((vec![4, 5], None)),
         ]));
 
-        let resources = paginate(|token| {
+        let result = paginate(|token| {
             seen.borrow_mut().push(token);
             ready(pages.borrow_mut().pop_front().expect("test page"))
         })
-        .await
-        .expect("pagination should succeed");
+        .await;
 
-        assert_eq!(resources, vec![1, 2, 3, 4, 5]);
+        assert!(result.issue.is_none());
+        assert_eq!(result.resources, vec![1, 2, 3, 4, 5]);
         assert_eq!(
             seen.into_inner(),
             vec![None, Some("page-2".to_owned()), Some("page-3".to_owned())]
@@ -2633,30 +2715,146 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pagination_rejects_repeated_tokens() {
+    async fn pagination_retains_resources_when_a_later_request_fails() {
+        let pages = RefCell::new(VecDeque::from([
+            Ok((vec!["subnet-1"], Some("page-2".to_owned()))),
+            Err("could not list subnets: AccessDenied".to_owned().into()),
+        ]));
+        let result = paginate(|_| ready(pages.borrow_mut().pop_front().expect("test page"))).await;
+        assert!(result
+            .issue
+            .as_ref()
+            .is_some_and(|issue| !issue.first_page_failed));
+        let mut warnings = Vec::new();
+
+        let resources = retain_inventory("subnet", result, &mut warnings);
+
+        assert_eq!(resources, vec!["subnet-1"]);
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("AccessDenied")));
+    }
+
+    #[tokio::test]
+    async fn pagination_retains_resources_and_stops_at_repeated_tokens() {
         let pages = RefCell::new(VecDeque::from([
             Ok((vec![1], Some("same-token".to_owned()))),
             Ok((vec![2], Some("same-token".to_owned()))),
         ]));
+        let result = paginate(|_| ready(pages.borrow_mut().pop_front().expect("test page"))).await;
+        let mut warnings = Vec::new();
 
-        let error = paginate(|_| ready(pages.borrow_mut().pop_front().expect("test page")))
-            .await
-            .expect_err("repeated tokens must stop pagination");
+        let resources = retain_inventory("VPC", result, &mut warnings);
 
-        assert!(error.contains("repeated pagination token"));
+        assert_eq!(resources, vec![1, 2]);
+        assert!(warnings
+            .iter()
+            .any(|warning| warning.contains("repeated pagination token")));
     }
 
-    #[test]
-    fn inventory_failures_add_warnings_without_discarding_successful_inventory() {
+    #[tokio::test]
+    async fn transit_route_search_filters_states_and_warns_when_results_are_truncated() {
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+            net::TcpListener,
+        };
+
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = server.local_addr().unwrap();
+        let request = tokio::spawn(async move {
+            let (mut connection, _) = server.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut connection);
+            let mut content_length = 0;
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(length) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = length.trim().parse().unwrap();
+                }
+            }
+            let mut query = vec![0; content_length];
+            reader.read_exact(&mut query).await.unwrap();
+            let body = concat!(
+                "<SearchTransitGatewayRoutesResponse>",
+                "<routeSet><item><destinationCidrBlock>10.0.0.0/16</destinationCidrBlock></item></routeSet>",
+                "<additionalRoutesAvailable>true</additionalRoutesAvailable>",
+                "</SearchTransitGatewayRoutesResponse>",
+            );
+            connection.write_all(format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len(),
+            ).as_bytes()).await.unwrap();
+            String::from_utf8(query).unwrap()
+        });
+        let config = aws_sdk_ec2::config::Builder::default()
+            .behavior_version(aws_config::BehaviorVersion::latest())
+            .region(Region::new("us-east-1"))
+            .endpoint_url(format!("http://{address}"))
+            .credentials_provider(aws_sdk_ec2::config::Credentials::new(
+                "TESTKEY",
+                "test-secret",
+                None,
+                None,
+                "route-test",
+            ))
+            .build();
+        let client = Ec2Client::from_conf(config);
+        let route_tables = [TransitGatewayRouteTable::builder()
+            .transit_gateway_route_table_id("tgw-rtb-1")
+            .build()];
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let (routes, warnings) = list_transit_gateway_routes(&client, &route_tables).await;
+            let query = request.await.unwrap();
+            (routes, warnings, query)
+        })
+        .await
+        .unwrap();
+        let (routes, warnings, query) = outcome;
+        let parameters: BTreeSet<_> = query.split('&').collect();
+        let searches_route_states = [
+            "Action=SearchTransitGatewayRoutes",
+            "TransitGatewayRouteTableId=tgw-rtb-1",
+            "Filter.1.Name=state",
+            "Filter.1.Value.1=active",
+            "Filter.1.Value.2=blackhole",
+        ]
+        .into_iter()
+        .all(|parameter| parameters.contains(parameter));
+
+        assert_eq!(
+            routes["tgw-rtb-1"][0].destination_cidr_block(),
+            Some("10.0.0.0/16")
+        );
+        assert_eq!(
+            (searches_route_states, !warnings.is_empty()),
+            (true, true),
+            "{query}"
+        );
+    }
+
+    #[tokio::test]
+    async fn inventory_failures_add_warnings_without_discarding_successful_inventory() {
         let mut warnings = vec!["Earlier inventory warning".to_owned()];
 
-        let vpcs = retain_inventory("VPC", Ok(vec!["vpc-1"]), &mut warnings);
-        let subnets: Vec<&str> = retain_inventory(
-            "subnet",
-            Err("could not list subnets: AccessDenied".to_owned()),
-            &mut warnings,
-        );
-        let instances = retain_inventory("EC2 instance", Ok(vec!["i-1"]), &mut warnings);
+        let vpc_result = paginate(|_| ready(Ok((vec!["vpc-1"], None)))).await;
+        let subnet_result = paginate::<&str, _, _>(|_| {
+            ready(Err("could not list subnets: AccessDenied"
+                .to_owned()
+                .into()))
+        })
+        .await;
+        let instance_result = paginate(|_| ready(Ok((vec!["i-1"], None)))).await;
+
+        assert!(subnet_result
+            .issue
+            .as_ref()
+            .is_some_and(|issue| issue.first_page_failed));
+        let vpcs = retain_inventory("VPC", vpc_result, &mut warnings);
+        let subnets = retain_inventory("subnet", subnet_result, &mut warnings);
+        let instances = retain_inventory("EC2 instance", instance_result, &mut warnings);
 
         assert_eq!(vpcs, vec!["vpc-1"]);
         assert!(subnets.is_empty());
@@ -2666,10 +2864,11 @@ mod tests {
         assert!(warnings[1].contains("AccessDenied"));
     }
 
-    #[test]
-    fn successful_inventory_does_not_create_warnings() {
+    #[tokio::test]
+    async fn successful_inventory_does_not_create_warnings() {
         let mut warnings = Vec::new();
-        let inventory = retain_inventory("VPC", Ok::<_, String>(vec![1, 2]), &mut warnings);
+        let result = paginate(|_| ready(Ok((vec![1, 2], None)))).await;
+        let inventory = retain_inventory("VPC", result, &mut warnings);
 
         assert_eq!(inventory, vec![1, 2]);
         assert!(warnings.is_empty());
@@ -2793,7 +2992,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         let node_ids = graph
             .nodes
             .iter()
@@ -2863,7 +3062,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         assert!(graph.edges.iter().any(|edge| {
             edge.data.source == "route_table-rtb-explicit"
                 && edge.data.target == "subnet-subnet-a"
@@ -2874,6 +3073,61 @@ mod tests {
                 && edge.data.target == "subnet-subnet-a"
                 && edge.data.label == "effective main route table"
         }));
+    }
+
+    #[tokio::test]
+    async fn incomplete_route_table_inventory_does_not_infer_main_associations() {
+        let first_page = vec![
+            RouteTable::builder()
+                .route_table_id("rtb-main")
+                .vpc_id("vpc-1")
+                .associations(RouteTableAssociation::builder().main(true).build())
+                .build(),
+            RouteTable::builder()
+                .route_table_id("rtb-explicit")
+                .vpc_id("vpc-1")
+                .associations(
+                    RouteTableAssociation::builder()
+                        .subnet_id("subnet-a")
+                        .build(),
+                )
+                .build(),
+        ];
+        let pages = RefCell::new(VecDeque::from([
+            Ok((first_page, Some("page-2".to_owned()))),
+            Err("AccessDenied".to_owned().into()),
+        ]));
+        let result = paginate(|_| ready(pages.borrow_mut().pop_front().expect("test page"))).await;
+        let route_tables_incomplete = result.issue.is_some();
+        let route_tables = retain_inventory("route table", result, &mut Vec::new());
+        let graph = build_graph(
+            Inventory {
+                subnets: vec![
+                    Subnet::builder()
+                        .subnet_id("subnet-a")
+                        .vpc_id("vpc-1")
+                        .build(),
+                    Subnet::builder()
+                        .subnet_id("subnet-b")
+                        .vpc_id("vpc-1")
+                        .build(),
+                ],
+                route_tables,
+                route_tables_incomplete,
+                ..Inventory::default()
+            },
+            "us-east-1",
+        );
+
+        assert!(graph.edges.iter().any(|edge| {
+            edge.data.source == "route_table-rtb-explicit"
+                && edge.data.target == "subnet-subnet-a"
+                && edge.data.label == "explicit route table association"
+        }));
+        assert!(!graph
+            .edges
+            .iter()
+            .any(|edge| edge.data.label == "effective main route table"));
     }
 
     #[test]
@@ -2984,7 +3238,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         let peering = graph
             .nodes
             .iter()
@@ -3160,7 +3414,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         let alb_target_group = target_group_node_id(alb_target_group_arn);
         let nlb_target_group = target_group_node_id(nlb_target_group_arn);
         assert!(graph
@@ -3286,7 +3540,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         let rule_node = listener_rule_node_id(rule_arn);
         let rule = graph
             .nodes
@@ -3421,7 +3675,7 @@ mod tests {
             ..Inventory::default()
         };
 
-        let graph = build_graph(inventory);
+        let graph = build_graph(inventory, "us-east-1");
         for (resource_type, target_type, target_id, target_kind) in [
             ("target_ip", "ip", "10.0.0.10", "IP"),
             (

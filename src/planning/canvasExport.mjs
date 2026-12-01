@@ -133,6 +133,7 @@ function wrapLabel(value, maxLength = 25) {
 /** Escape untrusted text before placing it in an SVG XML text or title node. */
 export function escapeSvgText(value) {
   return String(value ?? '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu, '\ufffd')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

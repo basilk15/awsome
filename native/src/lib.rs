@@ -76,6 +76,7 @@ impl ScanProgress {
 struct ActiveScan {
     progress: ScanProgress,
     cancel: Arc<Notify>,
+    cancel_requested: bool,
 }
 
 #[derive(Default)]
@@ -139,13 +140,14 @@ pub(crate) async fn fetch_topology(
         *active = Some(ActiveScan {
             progress: ScanProgress::new(request_id.clone(), &regions),
             cancel: cancel.clone(),
+            cancel_requested: false,
         });
     }
     let on_progress = |region: &str, stage: &str, status: &str, advance: bool| {
         if let Ok(mut active) = state.0.lock() {
             if let Some(scan) = active
                 .as_mut()
-                .filter(|scan| scan.progress.request_id == request_id)
+                .filter(|scan| scan.progress.request_id == request_id && !scan.cancel_requested)
             {
                 scan.progress.update_region(region, stage, status, advance);
             }
@@ -195,16 +197,31 @@ pub(crate) async fn fetch_topology(
         }
         Ok(topology::merge_region_graphs(regions, found, failed))
     };
+    wait_for_scan(state, &request_id, &cancel, scan).await
+}
+
+async fn wait_for_scan<T>(
+    state: &ScanState,
+    request_id: &str,
+    cancel: &Notify,
+    scan: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
     let result = tokio::select! {
-        result = scan => result,
+        biased;
         _ = cancel.notified() => Err("Scan cancelled".to_owned()),
+        result = scan => result,
     };
     if let Ok(mut active) = state.0.lock() {
-        if active
+        if let Some(scan) = active
             .as_ref()
-            .is_some_and(|scan| scan.progress.request_id == request_id)
+            .filter(|scan| scan.progress.request_id == request_id)
         {
+            // A scan can complete in the same poll that was running when cancellation arrived.
+            let cancel_requested = scan.cancel_requested;
             *active = None;
+            if cancel_requested {
+                return Err("Scan cancelled".to_owned());
+            }
         }
     }
     result
@@ -213,8 +230,8 @@ pub(crate) async fn fetch_topology(
 #[cfg(test)]
 mod tests {
     use super::{
-        scan_regions_bounded, topology, validated_regions, ScanProgress,
-        MAX_CONCURRENT_REGION_SCANS,
+        cancel_scan, get_scan_progress, scan_regions_bounded, topology, validated_regions,
+        wait_for_scan, ActiveScan, ScanProgress, ScanState, MAX_CONCURRENT_REGION_SCANS,
     };
     use std::{
         future::{pending, Future},
@@ -224,6 +241,7 @@ mod tests {
         },
         task::{Context, Poll},
     };
+    use tokio::sync::Notify;
 
     #[test]
     fn regions_are_validated_deduplicated_and_sorted() {
@@ -307,6 +325,41 @@ mod tests {
         assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn acknowledged_cancellation_wins_during_the_final_scan_poll() {
+        let request_id = "request";
+        let state = Arc::new(ScanState::default());
+        let cancel = Arc::new(Notify::new());
+        *state.0.lock().unwrap() = Some(ActiveScan {
+            progress: ScanProgress::new(request_id.to_owned(), &["us-east-1".to_owned()]),
+            cancel: cancel.clone(),
+            cancel_requested: false,
+        });
+
+        let (building, in_build) = tokio::sync::oneshot::channel();
+        let (release, finish_build) = std::sync::mpsc::channel();
+        let worker_state = state.clone();
+        let worker = tokio::spawn(async move {
+            wait_for_scan(&worker_state, request_id, &cancel, async move {
+                building.send(()).unwrap();
+                finish_build
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                Ok("graph")
+            })
+            .await
+        });
+
+        in_build.await.unwrap();
+        let acknowledged = cancel_scan(request_id.to_owned(), &state);
+        release.send(()).unwrap();
+
+        assert!(acknowledged);
+        assert_eq!(worker.await.unwrap(), Err("Scan cancelled".to_owned()));
+        assert!(get_scan_progress(&state).is_none());
+        assert!(!cancel_scan(request_id.to_owned(), &state));
+    }
+
     #[tokio::test]
     #[ignore = "requires AWSOME_SMOKE_REGIONS and read-only AWS access"]
     async fn live_multi_region_inventory_smoke() {
@@ -357,6 +410,7 @@ pub(crate) fn cancel_scan(request_id: String, state: &ScanState) -> bool {
             .filter(|scan| scan.progress.request_id == request_id)
         {
             scan.progress.stage = "Cancelling scan".to_owned();
+            scan.cancel_requested = true;
             scan.cancel.notify_one();
             return true;
         }

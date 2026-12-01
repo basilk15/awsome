@@ -64,7 +64,7 @@ export default function usePlanningDocument(serviceCatalog) {
   }
   const initialLibrary = initialLibraryRef.current;
   const [planningDocument, setPlanningDocument] = useState(initialLoad.document);
-  const { id: documentId, name: documentName, nodes, edges } = planningDocument;
+  const { nodes, edges } = planningDocument;
   const [feedback, setFeedback] = useState(() => {
     if (initialLoad.error) return { type: 'error', text: initialLoad.error };
     if (initialLibrary.warnings?.length) return { type: 'error', text: initialLibrary.warnings[0].message };
@@ -137,18 +137,6 @@ export default function usePlanningDocument(serviceCatalog) {
   }, [persistDocument, planningDocument]);
 
   useEffect(() => {
-    if (!hasPlanningHistoryEdit(historyRef.current, latestDocumentRef.current)) return undefined;
-    const timer = window.setTimeout(() => {
-      const nextHistory = recordPlanningHistory(historyRef.current, latestDocumentRef.current);
-      if (nextHistory !== historyRef.current) {
-        historyRef.current = nextHistory;
-        setHistoryVersion((version) => version + 1);
-      }
-    }, 350);
-    return () => window.clearTimeout(timer);
-  }, [documentId, documentName, nodes, edges]);
-
-  useEffect(() => {
     const flushPendingSave = () => {
       const current = latestDocumentRef.current;
       if (planningDocumentFingerprint(current) !== lastSavedFingerprintRef.current) {
@@ -166,22 +154,25 @@ export default function usePlanningDocument(serviceCatalog) {
     setPlanningDocument((current) => typeof updater === 'function' ? updater(current) : updater);
   }, []);
 
-  const setNodes = useCallback((updater, { recordPriorState = false } = {}) => {
-    if (recordPriorState) {
-      historyRef.current = recordPlanningHistory(historyRef.current, latestDocumentRef.current);
-    }
+  const recordPriorState = useCallback(() => {
+    historyRef.current = recordPlanningHistory(historyRef.current, latestDocumentRef.current);
+  }, []);
+
+  const setNodes = useCallback((updater, { coalesce = false } = {}) => {
+    if (!coalesce) recordPriorState();
     updateDocument((current) => ({
       ...current,
       nodes: typeof updater === 'function' ? updater(current.nodes) : updater
     }));
-  }, [updateDocument]);
+  }, [recordPriorState, updateDocument]);
 
   const setEdges = useCallback((updater) => {
+    recordPriorState();
     updateDocument((current) => ({
       ...current,
       edges: typeof updater === 'function' ? updater(current.edges) : updater
     }));
-  }, [updateDocument]);
+  }, [recordPriorState, updateDocument]);
 
   const setCanvasZoom = useCallback((updater) => {
     updateDocument((current) => ({
@@ -209,9 +200,13 @@ export default function usePlanningDocument(serviceCatalog) {
       setFeedback({ type: 'error', text: 'Architecture name cannot be empty.' });
       return false;
     }
-    updateDocument((current) => ({ ...current, name: trimmed.slice(0, 120) }));
+    const nextName = trimmed.slice(0, 120).trimEnd();
+    if (latestDocumentRef.current.name !== nextName) {
+      recordPriorState();
+      updateDocument((current) => ({ ...current, name: nextName }));
+    }
     return true;
-  }, [updateDocument]);
+  }, [recordPriorState, updateDocument]);
 
   const openDocument = useCallback((document, savedAt, feedback) => {
     latestDocumentRef.current = document;

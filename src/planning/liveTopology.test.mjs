@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from '../planningDocument.mjs';
 import {
   convertLiveTopologyToPlan,
   IMPORTED_FROM_LIVE,
@@ -137,6 +138,29 @@ test('layout is deterministic, graph-ranked, bounded, and non-overlapping for an
   }
 });
 
+test('lays out a subnet with 64 EC2 instances without covering any service', () => {
+  const subnet = { data: { id: 'subnet-subnet-1', type: 'subnet', label: 'Private subnet' } };
+  const workers = Array.from({ length: 64 }, (_, index) => ({
+    data: { id: `ec2-i-${index}`, type: 'ec2', label: `Worker ${index}` }
+  }));
+  const edges = workers.map(({ data }) => ({
+    data: { id: `hosts-${data.id}`, source: subnet.data.id, target: data.id, label: 'hosts' }
+  }));
+
+  const plan = convertLiveTopologyToPlan({ nodes: [subnet, ...workers], edges }, context);
+  assert.equal(plan.nodes.length, 65);
+  assert.equal(plan.edges.length, 64);
+  for (const [index, node] of plan.nodes.entries()) {
+    assert.ok(node.x >= 0 && node.x + node.width <= PLANNING_CANVAS_SIZE);
+    assert.ok(node.y >= 0 && node.y + node.height <= PLANNING_CANVAS_SIZE);
+    const overlap = plan.nodes.slice(0, index).find((other) =>
+      node.x < other.x + other.width && node.x + node.width > other.x
+      && node.y < other.y + other.height && node.y + node.height > other.y
+    );
+    assert.ok(!overlap, `${node.name} overlaps ${overlap?.name}`);
+  }
+});
+
 test('preserves valid relationship labels and direction with stable unique edge ids', () => {
   const graph = {
     nodes: liveGraph.nodes,
@@ -179,6 +203,61 @@ test('append keeps planning work and deduplicates repeated live imports', () => 
   assert.equal(repeatedMerge.edges.length, editedFirstMerge.edges.length);
   assert.equal(repeatedMerge.nodes.find((node) => node.id === renamedImportedId).name, 'Edited in plan');
   assert.equal(repeatedMerge.nodes.find((node) => node.id === manualNode.id).name, 'New worker');
+});
+
+function targetRegistrationPlan(targets, regionPrefix = '') {
+  const groupArn = 'arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/web/0123456789abcdef';
+  const source = `${regionPrefix}target_group-${groupArn}`;
+  const nodes = [{ data: { id: source, type: 'target_group', label: 'Web targets' } }];
+  const edges = [];
+  for (const { ip, port, index, health = 'healthy' } of targets) {
+    const target = `${regionPrefix}target_ip-${groupArn}-${ip}-${port}-${index}`;
+    nodes.push({ data: { id: target, type: 'target_ip', label: ip } });
+    edges.push({ data: {
+      id: `${regionPrefix}edge-target-group-target-${groupArn}-${index}-${ip}`,
+      source, target, label: `registered IP target (HTTP, ${port}, ${health})`
+    } });
+  }
+  return convertLiveTopologyToPlan({ nodes, edges }, context);
+}
+
+test('append keeps plan edits when a scan returns the same targets in a different order', () => {
+  const first = { ip: '10.0.0.1', port: 80, index: 0 };
+  const second = { ip: '10.0.0.2', port: 443, index: 1 };
+  const existing = targetRegistrationPlan([first, second]);
+  const edited = {
+    nodes: existing.nodes.map((node) => node.resourceId === first.ip ? { ...node, name: 'Edited worker', x: 800 } : node),
+    edges: existing.edges.map((edge) => ({ ...edge, label: 'Edited membership' }))
+  };
+  const incoming = targetRegistrationPlan([
+    { ...second, index: 0, health: 'unhealthy' }, { ...first, index: 1 }
+  ], 'eu-west-1::');
+
+  assert.deepEqual(mergePlanningGraphs(edited, incoming), edited);
+});
+
+test('append does not guess when either scan has multiple registrations for the same IP and port', () => {
+  const first = { ip: '10.0.0.1', port: 443, index: 0 };
+  const oneRegistration = targetRegistrationPlan([first]);
+  const twoRegistrations = targetRegistrationPlan([{ ...first, index: 2 }, { ...first, index: 3 }]);
+
+  for (const [existing, incoming] of [[oneRegistration, twoRegistrations], [twoRegistrations, oneRegistration]]) {
+    const result = mergePlanningGraphs(existing, incoming);
+    assert.equal(result.nodes.filter((node) => node.serviceKey === 'target_ip').length, 3);
+    assert.equal(new Set(result.edges.map((edge) => edge.target)).size, 3);
+    assert.deepEqual(mergePlanningGraphs(result, incoming), result);
+  }
+});
+
+test('append keeps a new port registration even when AWS reuses the raw edge ID', () => {
+  const first = { ip: '10.0.0.1', port: 80, index: 0 };
+  const existing = targetRegistrationPlan([first]);
+  const incoming = targetRegistrationPlan([{ ...first, port: 443 }]);
+  const result = mergePlanningGraphs(existing, incoming);
+
+  assert.equal(result.nodes.length, 3);
+  assert.equal(new Set(result.edges.map((edge) => edge.target)).size, 2);
+  assert.deepEqual(mergePlanningGraphs(result, incoming), result);
 });
 
 test('deduplication is scoped to the loaded profile and region', () => {
@@ -280,8 +359,7 @@ test('appending keeps separate regional records of a cross-region peering relati
   assert.deepEqual(mergePlanningGraphs(appended, imported), appended);
 });
 
-test('long AWS names and composite relationship IDs survive a planning save', async () => {
-  const { createPlanningDocument, serializePlanningDocument } = await import('../planningDocument.mjs');
+test('long AWS names and composite relationship IDs survive a planning save', () => {
   const longName = 'production-'.repeat(18);
   const graph = {
     nodes: [
@@ -296,4 +374,61 @@ test('long AWS names and composite relationship IDs survive a planning save', as
   const saved = JSON.parse(serializePlanningDocument({ ...createPlanningDocument(), ...plan }, ['vpc', 'ec2']));
   assert.equal(saved.nodes.find(node => node.serviceKey === 'ec2').originalResourceLabel, longName);
   assert.equal(new Set(saved.edges.map(edge => edge.id)).size, 2);
+});
+
+function lambdaRegistrationGraph(regionPrefix = '') {
+  const targetGroupArn = 'arn:aws:elasticloadbalancing:eu-west-1:123456789012:targetgroup/'
+    + 't'.repeat(32) + '/4abfef2312345678';
+  const lambdaArn = 'arn:aws:lambda:eu-west-1:123456789012:function:'
+    + 'f'.repeat(64) + ':' + 'a'.repeat(58);
+  const source = `${regionPrefix}target_group-${targetGroupArn}`;
+  const target = `${regionPrefix}target_lambda-${targetGroupArn}-${lambdaArn}-0-0`;
+  const id = `${regionPrefix}edge-target-group-target-${targetGroupArn}-0-${lambdaArn}`;
+  return {
+    nodes: [
+      { data: { id: source, type: 'target_group', label: 'Lambda targets' } },
+      { data: { id: target, type: 'target_lambda', label: lambdaArn } }
+    ],
+    edges: [{ data: { id, source, target, label: 'registered Lambda target' } }]
+  };
+}
+
+test('appending a scan after a JSON round trip deduplicates a qualified Lambda registration', () => {
+  const graph = lambdaRegistrationGraph('eu-west-1::');
+  const imported = convertLiveTopologyToPlan(graph, context);
+  const catalog = ['target_group', 'target_lambda'];
+  const json = serializePlanningDocument({ ...createPlanningDocument(), ...imported }, catalog);
+  const restored = deserializePlanningDocument(json, catalog);
+
+  assert.equal(mergePlanningGraphs(restored, imported).edges.length, 1);
+  assert.equal(restored.edges[0].sourceEdgeId, graph.edges[0].data.id);
+});
+
+test('appending a matching single-region scan repairs a legacy truncated edge identity after a label edit', () => {
+  const regionalGraph = lambdaRegistrationGraph('eu-west-1::');
+  const existing = convertLiveTopologyToPlan(regionalGraph, context);
+  const legacy = { ...existing, edges: existing.edges.map((edge) => ({
+    ...edge, sourceEdgeId: edge.sourceEdgeId.slice(0, 320), label: 'My planning note'
+  })) };
+  const incoming = convertLiveTopologyToPlan(lambdaRegistrationGraph(), context);
+  const result = mergePlanningGraphs(legacy, incoming);
+
+  assert.equal(result.edges.length, 1);
+  assert.equal(result.edges[0].id, legacy.edges[0].id);
+  assert.equal(result.edges[0].sourceEdgeId, regionalGraph.edges[0].data.id);
+  assert.equal(result.edges[0].label, 'My planning note');
+});
+
+test('appending preserves distinct edges when a legacy prefix matches both', () => {
+  const graph = lambdaRegistrationGraph('eu-west-1::');
+  const existing = convertLiveTopologyToPlan(graph, context);
+  const legacy = { ...existing, edges: existing.edges.map((edge) => ({
+    ...edge, sourceEdgeId: edge.sourceEdgeId.slice(0, 320)
+  })) };
+  const otherEdge = { data: { ...graph.edges[0].data, id: graph.edges[0].data.id.slice(0, -1) + 'b' } };
+  const incoming = convertLiveTopologyToPlan({ ...graph, edges: [...graph.edges, otherEdge] }, context);
+
+  assert.deepEqual(new Set(mergePlanningGraphs(legacy, incoming).edges.map((edge) => edge.sourceEdgeId)), new Set([
+    legacy.edges[0].sourceEdgeId, graph.edges[0].data.id, otherEdge.data.id
+  ]));
 });

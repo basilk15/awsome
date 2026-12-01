@@ -12,6 +12,7 @@ const MIN_NODE_WIDTH = 126;
 const MIN_NODE_HEIGHT = 68;
 export const MAX_PLANNING_NODES = 2000;
 export const MAX_PLANNING_EDGES = 5000;
+export const MAX_PLANNING_NODE_NAME_LENGTH = 160;
 export const MAX_PLANNING_RESOURCE_ID_LENGTH = 240;
 
 export class PlanningDocumentError extends Error {
@@ -183,7 +184,7 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
     return {
       id,
       serviceKey,
-      name: requiredString(node.name, `nodes[${index}].name`, 160),
+      name: requiredString(node.name, `nodes[${index}].name`, MAX_PLANNING_NODE_NAME_LENGTH),
       x,
       y,
       width,
@@ -215,7 +216,7 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
     if (source === target) throw new PlanningDocumentError(`Edge "${id}" cannot connect a node to itself.`);
     edgeIds.add(id);
     const provenance = optionalString(edge.provenance, 80);
-    const sourceEdgeId = optionalString(edge.sourceEdgeId, 320);
+    const sourceEdgeId = optionalString(edge.sourceEdgeId, 2048);
     const profile = optionalString(edge.profile, 160);
     const region = optionalString(edge.region, 80);
 
