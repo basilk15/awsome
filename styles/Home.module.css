@@ -244,30 +244,30 @@
 .searchBox:focus-within { border-color: #7aa8ed; box-shadow: 0 0 0 3px rgba(59,130,246,.1); }
 .searchBox input { width: 100%; min-width: 0; color: #25364b; border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; }
 .searchBox input::placeholder { color: var(--muted); }
-.categoryPicker { position: relative; display: flex; flex: 0 0 auto; flex-direction: column; gap: 7px; margin: 0 13px 13px; color: #5d7590; font-family: var(--font-ui); -webkit-font-smoothing: antialiased; }
-.categoryPicker > span { color: #68809a; font-size: 11px; font-weight: 700; letter-spacing: .085em; line-height: 1; text-transform: uppercase; }
-.categoryPickerTrigger { display: flex; align-items: center; justify-content: space-between; width: 100%; min-width: 0; height: 41px; gap: 10px; padding: 0 12px; color: #234b78; border: 1px solid #bfd3e7; border-radius: 8px; background: #f8fbff; cursor: pointer; font: inherit; font-size: 14px; font-weight: 600; letter-spacing: -.005em; text-align: left; transition: border-color .15s ease, background .15s ease, box-shadow .15s ease; }
-.categoryPickerTrigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.categoryPickerTrigger svg { flex: 0 0 auto; color: #597a9e; transition: transform .15s ease; }
-.categoryPickerTrigger:hover { border-color: #80addc; background: #fff; }
-.categoryPickerTrigger:focus-visible { outline: 2px solid #5793dc; outline-offset: 2px; }
-.categoryPickerTrigger[aria-expanded="true"] { border-color: #5793dc; background: #fff; box-shadow: 0 0 0 3px rgba(78,143,219,.13); }
-.categoryPickerTrigger[aria-expanded="true"] svg { transform: rotate(180deg); }
-.categoryMenu { position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; left: 0; display: grid; gap: 2px; max-height: min(300px, 52vh); padding: 6px; overflow: auto; border: 1px solid #bfd3e7; border-radius: 10px; background: #fff; box-shadow: 0 15px 32px rgba(32,73,120,.2); }
-.categoryMenu button { display: flex; align-items: center; width: 100%; min-height: 39px; gap: 10px; padding: 0 11px; color: #405d7b; border: 0; border-radius: 6px; background: transparent; cursor: pointer; font: inherit; font-size: 14px; font-weight: 500; letter-spacing: -.005em; text-align: left; }
-.categoryMenu button:hover { color: #1d548d; background: rgba(224,240,255,.78); }
-.categoryMenu button:focus-visible { outline: 2px solid #5793dc; outline-offset: -2px; }
-.categoryMenu button i { width: 7px; height: 7px; flex: 0 0 auto; border: 1px solid #9cb5cf; border-radius: 50%; background: #fff; }
-.categoryMenu .categoryOptionActive { color: #1557ad; background: rgba(218,237,255,.85); font-weight: 600; }
-.categoryMenu .categoryOptionActive i { border-color: #2c79ce; background: #2c79ce; box-shadow: 0 0 0 2px rgba(44,121,206,.16); }
+.categoryPicker { display: grid; flex: 0 0 auto; gap: 7px; margin: 0 13px 13px; }
+.categoryPicker > span { color: var(--muted); font-size: 12px; font-weight: 650; }
+.categoryPicker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 9px;
+  color: var(--ink);
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--canvas-surface);
+  font: 600 13px var(--font-ui);
+  cursor: pointer;
+}
+.categoryPicker select:hover { border-color: var(--accent); }
+.appShell[data-theme="dark"] .categoryPicker select { color-scheme: dark; }
 .serviceList { display: grid; flex: 1 1 auto; min-height: 0; align-content: start; gap: 7px; padding: 0 10px 10px; overflow: auto; }
-.serviceList::-webkit-scrollbar, .categoryMenu::-webkit-scrollbar { width: 10px; }
-.serviceList::-webkit-scrollbar-track, .categoryMenu::-webkit-scrollbar-track { background: transparent; }
-.serviceList::-webkit-scrollbar-thumb, .categoryMenu::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 10px; background: #9cb5cf; background-clip: padding-box; }
-.serviceList::-webkit-scrollbar-thumb:hover, .categoryMenu::-webkit-scrollbar-thumb:hover { background-color: #6f94ba; }
+.serviceList::-webkit-scrollbar { width: 10px; }
+.serviceList::-webkit-scrollbar-track { background: transparent; }
+.serviceList::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 10px; background: #9cb5cf; background-clip: padding-box; }
+.serviceList::-webkit-scrollbar-thumb:hover { background-color: #6f94ba; }
 .serviceCard { display: flex; align-items: center; width: 100%; min-height: 49px; gap: 9px; padding: 6px 8px; color: var(--ink); border: 1px solid transparent; border-radius: 7px; background: transparent; cursor: grab; text-align: left; font-family: var(--font-ui); }
 .serviceCard:hover { border-color: #d9e8fb; background: #f6faff; }
-.serviceListEmpty { padding: 4px 8px; color: var(--muted); font-size: 13px; }
+.serviceListEmpty { padding: 4px 8px 8px; color: var(--muted); font-size: 13px; }
 .serviceCard:active { cursor: grabbing; transform: scale(.985); }
 .serviceCard > span:nth-child(2) { display: grid; min-width: 0; gap: 1px; }
 .serviceCard strong { overflow: hidden; color: var(--ink); font-size: 13px; font-weight: 650; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
@@ -295,8 +295,10 @@
 .planningToolSwitch button:hover { color: #24568e; background: #e5f0fb; }
 .planningToolSwitch .planningToolActive { color: #174e89; background: #fff; box-shadow: 0 1px 4px rgba(31, 72, 117, .16); }
 .planningToolSwitch button:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
-.zoomHint { padding: 7px 10px; color: #607b9b; border: 1px solid #dce7f3; border-radius: 5px; background: #f7faff; font-size: 13px; font-weight: 700; white-space: nowrap; }
-.planningCanvas { position: relative; flex: 1; min-height: 310px; overflow: hidden; background: var(--canvas-surface); isolation: isolate; cursor: grab; }
+.planningZoom { display: inline-flex; align-items: center; gap: 6px; }
+.planningZoom > button { min-height: 32px; padding-inline: 7px; }
+.planningZoom > span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.planningCanvas { position: relative; flex: 1; min-height: 310px; overflow: clip; background: var(--canvas-surface); isolation: isolate; cursor: grab; }
 .planningCanvasPanning { cursor: grabbing; user-select: none; }
 .planningCanvasDrawing .planningNode, .planningCanvasDrawing .planningNode:active { cursor: crosshair; }
 .planningCanvasDrawing .nodeResizeHandle { display: none; }
@@ -328,7 +330,7 @@
 .nodeResizeHandle { position: absolute; right: 2px; bottom: 2px; display: grid; width: 25px; height: 25px; place-items: center; color: #7391b5; border-radius: 5px; cursor: nwse-resize; opacity: .45; touch-action: none; transition: color .15s ease, background .15s ease, opacity .15s ease; }
 .planningNode:hover .nodeResizeHandle, .planningNodeSelected .nodeResizeHandle, .nodeResizeHandle:focus-visible { color: #2563eb; background: #eef5ff; opacity: 1; }
 .nodeResizeHandle:focus-visible { outline: 2px solid #2563eb; outline-offset: -1px; }
-.connectionHelper { flex: 0 0 auto; padding: 8px 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.connectionHelper { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .connectionHelperDrawing { color: #176742; border-color: #afe3c8; background: #f0fcf5; }
 .planningInspector { padding: 18px; overflow: auto; }
 .planningInspector > .serviceIcon { margin-top: 13px; width: 48px; height: 48px; border-radius: 10px; }
@@ -599,7 +601,6 @@
 .appShell[data-theme="dark"] .scanRegionList li .scanRegionFailed { color: #fca5a5; }
 
 .appShell[data-theme="dark"] .documentPickerTrigger,
-.appShell[data-theme="dark"] .zoomHint,
 .appShell[data-theme="dark"] .canvasTitle input:hover,
 .appShell[data-theme="dark"] .canvasTitle input:focus {
   color: #d9e8f7;
@@ -630,7 +631,6 @@
 
 .appShell[data-theme="dark"] .canvasTitle,
 .appShell[data-theme="dark"] .canvasTitle input,
-.appShell[data-theme="dark"] .categoryPickerTrigger,
 .appShell[data-theme="dark"] .searchBox input {
   color: #d9e8f7;
 }
@@ -682,8 +682,7 @@
   color: #e0ebf6;
 }
 
-.appShell[data-theme="dark"] .serviceCard small,
-.appShell[data-theme="dark"] .categoryPicker > span {
+.appShell[data-theme="dark"] .serviceCard small {
   color: #9db3c9;
 }
 
@@ -696,48 +695,8 @@
   mix-blend-mode: normal;
 }
 
-.appShell[data-theme="dark"] .categoryPicker {
-  color: #aec2d5;
-}
-
-.appShell[data-theme="dark"] .categoryPickerTrigger {
-  border-color: #36516d;
-  background: #1a2e43;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
-}
-
-.appShell[data-theme="dark"] .categoryPickerTrigger:hover,
-.appShell[data-theme="dark"] .categoryPickerTrigger[aria-expanded="true"] {
-  border-color: #6695c2;
-  background: #213b55;
-}
-
-.appShell[data-theme="dark"] .categoryPickerTrigger svg {
-  color: #9dbbd9;
-}
-
-.appShell[data-theme="dark"] .categoryMenu {
-  border-color: #3a5b78;
-  background: #172b40;
-  box-shadow: 0 16px 34px rgba(1, 8, 17, .5);
-}
-
-.appShell[data-theme="dark"] .categoryMenu button {
-  color: #b8cce0;
-}
-
-.appShell[data-theme="dark"] .categoryMenu button:hover,
-.appShell[data-theme="dark"] .categoryMenu .categoryOptionActive {
-  color: #e1efff;
-  background: #1b3a59;
-}
-
-.appShell[data-theme="dark"] .categoryMenu button i { border-color: #6d89a6; background: #172b40; }
-.appShell[data-theme="dark"] .categoryMenu .categoryOptionActive i { border-color: #76b5f7; background: #76b5f7; box-shadow: 0 0 0 2px rgba(118,181,247,.16); }
-.appShell[data-theme="dark"] .serviceList::-webkit-scrollbar-thumb,
-.appShell[data-theme="dark"] .categoryMenu::-webkit-scrollbar-thumb { background-color: #55728e; }
-.appShell[data-theme="dark"] .serviceList::-webkit-scrollbar-thumb:hover,
-.appShell[data-theme="dark"] .categoryMenu::-webkit-scrollbar-thumb:hover { background-color: #7ca7d0; }
+.appShell[data-theme="dark"] .serviceList::-webkit-scrollbar-thumb { background-color: #55728e; }
+.appShell[data-theme="dark"] .serviceList::-webkit-scrollbar-thumb:hover { background-color: #7ca7d0; }
 .appShell[data-theme="dark"] .paletteResizeHandle { color: #a9c7e8; border-color: #436381; background: #172c42; box-shadow: 0 3px 10px rgba(0, 7, 16, .35); }
 .appShell[data-theme="dark"] .paletteResizeHandle:hover { color: #fff; border-color: #75a6d8; background: #214362; }
 
@@ -749,12 +708,6 @@
 .appShell[data-theme="dark"] .planningToolSwitch button { color: #a8bfd4; }
 .appShell[data-theme="dark"] .planningToolSwitch button:hover { color: #e7f3ff; background: #1c3954; }
 .appShell[data-theme="dark"] .planningToolSwitch .planningToolActive { color: #e7f3ff; background: #285075; box-shadow: 0 1px 4px rgba(0, 8, 18, .32); }
-
-.appShell[data-theme="dark"] .zoomHint {
-  color: #b3cdea;
-  border-color: #31516e;
-  background: #132a42;
-}
 
 .appShell[data-theme="dark"] .planningNode {
   color: #e5eff9;
@@ -905,6 +858,8 @@
   .secondaryBtn,
   .iconButton,
   .closeButton,
+  .planningCanvasSurface,
+  .planningNode,
   .documentPickerTrigger,
   .documentPickerTrigger > svg,
   .documentMenu,
@@ -1014,7 +969,7 @@
 }
 .planningActions { gap: 6px 10px; }
 .documentPickerTrigger { width: auto; min-width: 0; }
-.documentMenuHeader, .categoryPicker > span, .panelKicker {
+.documentMenuHeader, .panelKicker {
   color: var(--muted);
   letter-spacing: 0;
   text-transform: none;
@@ -1372,11 +1327,10 @@
 }
 
 .planOverview {
-  position: absolute;
+  position: relative;
   z-index: 5;
-  bottom: 12px;
-  left: 12px;
-  padding: 6px 9px;
+  flex: 0 0 auto;
+  padding: 4px 7px;
   color: var(--ink);
   background: var(--panel);
   border: 1px solid var(--control-line);
@@ -1385,12 +1339,15 @@
 }
 .planOverview summary { cursor: pointer; font-weight: 650; }
 .overviewMap {
-  display: block;
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
   width: 124px;
-  margin-top: 7px;
   padding: 0;
-  border: 0;
-  background: var(--canvas-surface);
+  border: 1px solid var(--control-line);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 4px 12px #07192233;
   cursor: crosshair;
 }
 .overviewMap svg { display: block; width: 100%; }
@@ -1414,7 +1371,36 @@
 .connectionItem button.followConnection:hover { text-decoration: underline; color: var(--accent-ink); background: var(--accent-soft); }
 .followConnection small { color: var(--muted); font-weight: 500; }
 .planOverview :focus-visible, .connectionItem button.followConnection:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.planningCanvas { container-type: inline-size; }
-@container (max-width: 430px) {
-  .planOverview ~ .connectionHelper { bottom: auto; top: 8px; }
+
+.planningEmpty > button { margin-top: 14px; pointer-events: auto; }
+.templateDialog.importDialog {
+  width: min(670px, calc(100% - 32px));
+  color: var(--ink);
+  border-color: var(--line);
+  background: var(--panel);
 }
+.templateDialog h2 { margin-top: 0; }
+.templateChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  gap: 9px;
+  margin-top: 16px;
+}
+.templateChoice {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  padding: 12px;
+  color: var(--muted);
+  border: 1px solid var(--control-line);
+  border-radius: 7px;
+  background: var(--canvas-surface);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.templateChoice strong { color: var(--ink); font-size: 15px; }
+.templateChoice:hover { border-color: var(--accent); background: var(--accent-soft); }
+.templateIcons { display: flex; gap: 5px; }
+.appShell .templateDialog > .templateError { margin-top: 12px; color: var(--danger-ink); }

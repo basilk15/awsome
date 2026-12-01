@@ -3,7 +3,7 @@ export const PLANNING_DOCUMENT_VERSION = 1;
 export const PLANNING_DOCUMENT_STORAGE_KEY = 'graphivo.planning.last-document';
 export const DEFAULT_PLANNING_DOCUMENT_NAME = 'Untitled architecture';
 export const DEFAULT_PLANNING_ZOOM = 1.15;
-export const MIN_PLANNING_ZOOM = 0.45;
+export const MIN_PLANNING_ZOOM = 0.08;
 export const MAX_PLANNING_ZOOM = 2.4;
 
 const DEFAULT_VIEWPORT = Object.freeze({ zoom: DEFAULT_PLANNING_ZOOM, pan: Object.freeze({ x: 0, y: 0 }) });

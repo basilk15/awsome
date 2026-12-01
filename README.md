@@ -40,7 +40,9 @@ The **Storage** control shows saved-scan disk use and previews the exact files t
 
 ## Planning mode
 
-Planning mode is a local architecture editor. Add services from the AWS service library, then use **Connect** and select the source and destination in order. You can click each service, drag from source to destination, or focus each service and press Enter. Use the details panel to label connections. Undo and redo are available for planning edits.
+Planning mode is a local architecture editor. Add services from the AWS service library, then use **Connect** and select the source and destination in order. You can click each service, drag from source to destination, or focus each service and press Enter. Use the details panel to label connections and **Fit** to bring the whole diagram into view. Undo and redo are available for planning edits.
+
+Choose **Use a template** on an empty canvas or **File → New from template** to start from a serverless API, static website, or queue worker. Each template creates a separate, editable architecture in the local library.
 
 Planning documents autosave on this device and restore when the app starts. They include node names, positions, sizes, connections and their labels, and canvas zoom and pan. The architecture library supports multiple documents. Import and export use JSON documents with the `graphivo/planning-document` schema, version 1; **Export SVG** creates a self-contained diagram.
 

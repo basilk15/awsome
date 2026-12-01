@@ -3,10 +3,11 @@ import TopologyAnalysis from './TopologyAnalysis.jsx';
 import ResourceInventory from './ResourceInventory.jsx';
 import TerraformPlanReview from './planning/TerraformPlanReview.jsx';
 import { inventoryResourceId, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildSnapshotComparison, savedScanComparisonIssue } from './liveSnapshots.mjs';
 import SnapshotComparison from './SnapshotComparison.jsx';
 import ArchitectureComparison from './planning/ArchitectureComparison.jsx';
+import ArchitectureTemplates from './planning/ArchitectureTemplates.jsx';
 import { graphRegions, liveNodeRegion, normaliseScanRegions, sameScanSource } from './liveRegions.mjs';
 import styles from '../styles/Home.module.css';
 import ec2Icon from 'aws-icons/icons/architecture-service/AmazonEC2.svg';
@@ -82,7 +83,8 @@ import {
   MIN_PLANNING_ZOOM
 } from './planningDocument.mjs';
 import usePlanningDocument from './usePlanningDocument';
-import { findPlanningNodes, panToPlanningNode } from './planning/navigation.mjs';
+import { findPlanningNodes, fitPlanningNodes, panToPlanningNode, panToRevealPlanningNode } from './planning/navigation.mjs';
+import { buildPlanningTemplateGraph } from './planning/templates.mjs';
 import {
   convertLiveTopologyToPlan,
   DEFAULT_NODE_HEIGHT as DEFAULT_PLANNING_NODE_HEIGHT,
@@ -543,6 +545,7 @@ function PlanningWorkspace({ planning }) {
     setCanvasPan,
     renameDocument,
     createNewArchitecture,
+    createArchitectureFromGraph,
     duplicateArchitecture,
     importArchitecture,
     terraformReview,
@@ -569,23 +572,25 @@ function PlanningWorkspace({ planning }) {
   const [removalHover, setRemovalHover] = useState(false);
   const [nameDraft, setNameDraft] = useState(planningDocument.name);
   const [comparisonOpen, setComparisonOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const comparisonDialogRef = useRef(null);
   const cancelNameBlurRef = useRef(false);
+  const architectureNameRef = useRef(null);
   const canvasRef = useRef(null);
   const canvasZoomRef = useRef(canvasZoom);
   const canvasPanRef = useRef(canvasPan);
+  const pendingRevealIdRef = useRef(null);
   const importInputRef = useRef(null);
   const importRequestRef = useRef(null);
   const fileActionsTriggerRef = useRef(null);
+  const templateTriggerRef = useRef(null);
   const nodeInteractionRef = useRef(null);
   const canvasPanInteractionRef = useRef(null);
   const canvasPanDidMoveRef = useRef(false);
   const paletteResizeRef = useRef(null);
-  const categoryPickerRef = useRef(null);
   const documentPickerRef = useRef(null);
   const documentPickerTriggerRef = useRef(null);
   const paletteRef = useRef(null);
-  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [documentMenuOpen, setDocumentMenuOpen] = useState(false);
   useEffect(() => () => {
     if (nodeInteractionRef.current?.frame != null) window.cancelAnimationFrame(nodeInteractionRef.current.frame);
@@ -689,6 +694,46 @@ function PlanningWorkspace({ planning }) {
     element?.focus({ preventScroll: true });
   };
 
+  const revealPlanningNode = useCallback((node) => {
+    if (!canvasRef.current) return;
+    const current = canvasPanRef.current;
+    const pan = panToRevealPlanningNode(node, canvasZoomRef.current, current, canvasRef.current.getBoundingClientRect());
+    if (pan.x === current.x && pan.y === current.y) return;
+    canvasPanRef.current = pan;
+    setCanvasPan(pan);
+  }, [setCanvasPan]);
+
+  useLayoutEffect(() => {
+    const id = pendingRevealIdRef.current;
+    if (!id) return;
+    pendingRevealIdRef.current = null;
+    const node = nodes.find((node) => node.id === id);
+    if (node) revealPlanningNode(node);
+  }, [nodes, revealPlanningNode]);
+
+  const fitArchitecture = () => {
+    const viewport = fitPlanningNodes(nodes, canvasRef.current.getBoundingClientRect());
+    if (!viewport) return;
+    canvasZoomRef.current = viewport.zoom;
+    canvasPanRef.current = viewport.pan;
+    setCanvasZoom(viewport.zoom);
+    setCanvasPan(viewport.pan);
+  };
+
+  const createFromTemplate = (template) => {
+    const existingNames = new Set([planningDocument.name,
+      ...libraryOptions.filter(({ id }) => id !== planningDocument.id).map(({ name }) => name)]);
+    let name = template.name;
+    for (let number = 2; existingNames.has(name); number++) name = `${template.name} (${number})`;
+    const graph = buildPlanningTemplateGraph(template);
+    const viewport = fitPlanningNodes(graph.nodes, canvasRef.current.getBoundingClientRect());
+    try {
+      createArchitectureFromGraph({ ...graph, viewport }, name);
+    } catch (error) {
+      return `Could not create the architecture. ${error.message}`;
+    }
+  };
+
   const handleDocumentNameKeyDown = (event) => {
     if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
     event.preventDefault();
@@ -778,15 +823,6 @@ function PlanningWorkspace({ planning }) {
   }, [handleCanvasWheel]);
 
   useEffect(() => {
-    if (!categoryMenuOpen) return undefined;
-    const closeOnOutsidePress = (event) => {
-      if (!categoryPickerRef.current?.contains(event.target)) setCategoryMenuOpen(false);
-    };
-    window.addEventListener('mousedown', closeOnOutsidePress);
-    return () => window.removeEventListener('mousedown', closeOnOutsidePress);
-  }, [categoryMenuOpen]);
-
-  useEffect(() => {
     if (!documentMenuOpen) return undefined;
     const closeOnOutsidePress = (event) => {
       if (!documentPickerRef.current?.contains(event.target)) setDocumentMenuOpen(false);
@@ -802,7 +838,7 @@ function PlanningWorkspace({ planning }) {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      if (terraformReview) return;
+      if (terraformReview || templatesOpen) return;
       if (comparisonDialogRef.current?.open) return;
       const direction = getKeyboardZoomDirection(event);
       if (direction) {
@@ -817,11 +853,12 @@ function PlanningWorkspace({ planning }) {
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [terraformReview]);
+  }, [setCanvasZoom, templatesOpen, terraformReview]);
 
-  const placeService = useCallback((service, point) => {
+  const placeService = (service, dropPoint) => {
+    const point = dropPoint ?? { x: 120 + (nodes.length % 3) * 210, y: 120 + (nodes.length % 4) * 110 };
     const id = `${service.key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setNodes((current) => [...current, {
+    const node = {
       id,
       serviceKey: service.key,
       x: Math.max(18, Math.min(PLANNING_CANVAS_SIZE - DEFAULT_PLANNING_NODE_WIDTH - 18, point.x)),
@@ -829,9 +866,11 @@ function PlanningWorkspace({ planning }) {
       width: DEFAULT_PLANNING_NODE_WIDTH,
       height: DEFAULT_PLANNING_NODE_HEIGHT,
       name: service.name
-    }]);
+    };
+    pendingRevealIdRef.current = id;
+    setNodes((current) => [...current, node]);
     setSelectedId(id);
-  }, []);
+  };
 
   const serviceNameInputRef = useRef(null);
   const duplicateSelectedService = () => {
@@ -849,6 +888,7 @@ function PlanningWorkspace({ planning }) {
       x: offset(x, width),
       y: offset(y, height)
     };
+    pendingRevealIdRef.current = copy.id;
     setNodes(current => [...current, copy], { recordPriorState: true });
     setSelectedId(copy.id);
     window.requestAnimationFrame(() => {
@@ -1167,7 +1207,7 @@ function PlanningWorkspace({ planning }) {
 
   useEffect(() => {
     const handlePlanningShortcut = (event) => {
-      if (terraformReview) return;
+      if (terraformReview || templatesOpen) return;
       if (comparisonDialogRef.current?.open) return;
       const target = event.target;
       const isDocumentMenuItem = target instanceof HTMLElement && target.closest('[role="menuitemradio"]');
@@ -1203,9 +1243,17 @@ function PlanningWorkspace({ planning }) {
     };
     window.addEventListener('keydown', handlePlanningShortcut);
     return () => window.removeEventListener('keydown', handlePlanningShortcut);
-  }, [canvasTool, redo, removeNode, selectedId, terraformReview, undo]);
+  }, [canvasTool, redo, removeNode, selectedId, templatesOpen, terraformReview, undo]);
 
   return <>
+    {templatesOpen ? <ArchitectureTemplates
+      renderServiceIcon={(serviceKey) => <PlanningServiceIcon service={planningServiceByKey.get(serviceKey)} small />}
+      onCreate={createFromTemplate}
+      onClose={(created) => {
+        setTemplatesOpen(false);
+        (created ? architectureNameRef.current : templateTriggerRef.current)?.focus({ preventScroll: true });
+      }}
+    /> : null}
     {comparisonOpen ? <ArchitectureComparison
       dialogRef={comparisonDialogRef}
       current={planningDocument}
@@ -1305,6 +1353,10 @@ function PlanningWorkspace({ planning }) {
             menu.open = false;
             menu.querySelector('summary').focus();
           }}>
+            <button className={styles.quietBtn} type="button" aria-haspopup="dialog" onClick={() => {
+              templateTriggerRef.current = fileActionsTriggerRef.current;
+              setTemplatesOpen(true);
+            }}><Icon name="grid" size={15} /> New from template</button>
             <button className={styles.quietBtn} type="button" onClick={() => importInputRef.current?.click()}><Icon name="upload" size={15} /> Import JSON</button>
             <button className={styles.quietBtn} type="button" onClick={exportArchitecture}><Icon name="download" size={15} /> Export JSON</button>
             <button className={styles.quietBtn} type="button" onClick={exportArchitectureSvg}><Icon name="download" size={15} /> Export SVG</button>
@@ -1329,8 +1381,23 @@ function PlanningWorkspace({ planning }) {
         {removalHover ? <div className={styles.removalDropHint}>Release to remove from diagram</div> : null}
         <div className={styles.paletteHeader}><h2>Service library</h2><span className={styles.libraryCount} title={`${PLANNING_SERVICES.length} AWS services`}>{PLANNING_SERVICES.length}</span></div>
         <label className={styles.searchBox}><Icon name="search" size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search services" aria-label="Search AWS services" /></label>
-        <div className={styles.categoryPicker} ref={categoryPickerRef}><span>Service type</span><button type="button" className={styles.categoryPickerTrigger} aria-expanded={categoryMenuOpen} aria-haspopup="listbox" onClick={() => setCategoryMenuOpen((open) => !open)}><span>{selectedCategory === 'All' ? 'All services' : selectedCategory}</span><Icon name="chevronDown" size={15} /></button>{categoryMenuOpen ? <div className={styles.categoryMenu} role="listbox" aria-label="Filter AWS services by type"><button type="button" role="option" aria-selected={selectedCategory === 'All'} className={selectedCategory === 'All' ? styles.categoryOptionActive : ''} onClick={() => { setSelectedCategory('All'); setCategoryMenuOpen(false); }}><i />All services</button>{categories.slice(1).map((category) => <button type="button" role="option" aria-selected={selectedCategory === category} className={selectedCategory === category ? styles.categoryOptionActive : ''} key={category} onClick={() => { setSelectedCategory(category); setCategoryMenuOpen(false); }}><i />{category}</button>)}</div> : null}</div>
-        <div className={styles.serviceList}>{availableServices.map((service) => <button key={service.key} type="button" className={styles.serviceCard} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/aws-service', service.key); }} onClick={() => placeService(service, { x: 120 + (nodes.length % 3) * 210, y: 120 + (nodes.length % 4) * 110 })}><PlanningServiceIcon service={service} small /><span><strong>{service.name}</strong><small>{service.category}</small></span><Icon name="plus" size={14} /></button>)}{!availableServices.length ? <p className={styles.serviceListEmpty}>No matching services</p> : null}</div>
+        <label className={styles.categoryPicker}>
+          <span>Service category</span>
+          <select value={selectedCategory} onChange={(event) => setSelectedCategory(event.target.value)}>
+            {categories.map((category) => <option key={category} value={category}>{category === 'All' ? 'All services' : category}</option>)}
+          </select>
+        </label>
+        <div className={styles.serviceList}>
+          {availableServices.map((service) => <button key={service.key} type="button" className={styles.serviceCard} draggable onDragStart={(event) => { event.dataTransfer.effectAllowed = 'copy'; event.dataTransfer.setData('application/aws-service', service.key); }} onClick={() => placeService(service)}><PlanningServiceIcon service={service} small /><span><strong>{service.name}</strong><small>{service.category}</small></span><Icon name="plus" size={14} /></button>)}
+          {!availableServices.length ? <div className={styles.serviceListEmpty}>
+            <p role="status">No matching services.</p>
+            <button className={styles.secondaryBtn} type="button" onClick={() => {
+              setSearch('');
+              setSelectedCategory('All');
+              paletteRef.current?.querySelector('input')?.focus();
+            }}>Clear service filters</button>
+          </div> : null}
+        </div>
         <div
           className={styles.paletteResizeHandle}
           role="separator"
@@ -1352,7 +1419,7 @@ function PlanningWorkspace({ planning }) {
         <div className={styles.planningCanvasTop}>
           <div className={styles.canvasTitle}>
             <Icon name="layers" size={15} />
-            <input aria-label="Architecture name" title="Rename architecture" maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={commitDocumentName} onKeyDown={handleDocumentNameKeyDown} />
+            <input ref={architectureNameRef} aria-label="Architecture name" title="Rename architecture" maxLength={120} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onBlur={commitDocumentName} onKeyDown={handleDocumentNameKeyDown} />
             <small data-save-error={!autoSaving && Boolean(saveIssue)}>{autoSaving ? 'Saving…' : saveIssue || (lastSavedAt ? 'Saved locally' : 'Draft')}</small>
           </div>
           <div className={styles.canvasMeta}>
@@ -1364,7 +1431,11 @@ function PlanningWorkspace({ planning }) {
               }} title="Select and move services"><Icon name="cursor" size={15} />Select</button>
               <button type="button" aria-pressed={canvasTool === 'draw'} className={canvasTool === 'draw' ? styles.planningToolActive : ''} onClick={() => setCanvasTool('draw')}><Icon name="pen" size={15} />Connect</button>
             </div>
-            <span className={styles.zoomHint} title="Scroll on the canvas to zoom">{Math.round(canvasZoom * 100)}%</span>
+            <div className={styles.planningZoom}>
+              <button className={styles.secondaryBtn} type="button" disabled={!nodes.length} onClick={fitArchitecture}
+                aria-label="Fit architecture to view" title="Fit architecture to view"><Icon name="fit" size={15} /> Fit</button>
+              <span title="Scroll on the canvas to zoom">{Math.round(canvasZoom * 100)}%</span>
+            </div>
             <PlanningFinder key={planningDocument.id} nodes={nodes} edges={edges} onChoose={focusPlanningNode} />
           </div>
         </div>
@@ -1408,6 +1479,7 @@ function PlanningWorkspace({ planning }) {
             aria-label={`${node.name} architecture node`}
             className={`${styles.planningNode} ${selectedId === node.id ? styles.planningNodeSelected : ''} ${(connectionDrag?.point ? connectionDrag.sourceId : connectionSourceId) === node.id ? styles.planningNodeSource : ''} ${connectionDrag?.targetId === node.id ? styles.planningNodeTarget : ''} ${draggingId === node.id ? styles.planningNodeDragging : ''}`}
             style={{ left: node.x, top: node.y, width: node.width || DEFAULT_PLANNING_NODE_WIDTH, height: node.height || DEFAULT_PLANNING_NODE_HEIGHT, ...getPlanningNodeVisualStyle(node) }}
+            onFocus={() => revealPlanningNode(node)}
             onPointerDown={(event) => beginDrag(event, node)}
             onClick={(event) => {
               event.stopPropagation();
@@ -1428,11 +1500,23 @@ function PlanningWorkspace({ planning }) {
             ><Icon name="resizeDiagonal" size={15} /></span>
           </div>)}
           </div>
+          {!nodes.length ? <div className={styles.planningEmpty}>
+            <span><Icon name="grid" size={24} /></span>
+            <h2>Start an architecture</h2>
+            <p>Add a service from the library or open a template to get started.</p>
+            <button className={styles.secondaryBtn} type="button" aria-haspopup="dialog" onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                templateTriggerRef.current = event.currentTarget;
+                setTemplatesOpen(true);
+              }}>Use a template</button>
+          </div> : null}
+        </div>
+        {nodes.length || canvasTool === 'draw' ? <div className={`${styles.connectionHelper} ${canvasTool === 'draw' ? styles.connectionHelperDrawing : ''}`}>
+          <span role="status">{connectionHint}</span>
           {nodes.length > 0 && <PlanOverview canvasRef={canvasRef} nodes={displayNodes} selectedId={selectedId}
             zoom={canvasZoom} pan={displayPan} onPan={setCanvasPan} />}
-          {!nodes.length ? <div className={styles.planningEmpty}><span><Icon name="grid" size={24} /></span><h2>Start with a service</h2><p>Click or drag a service from the library to add it to your diagram.</p></div> : null}
-        </div>
-        {nodes.length || canvasTool === 'draw' ? <div className={`${styles.connectionHelper} ${canvasTool === 'draw' ? styles.connectionHelperDrawing : ''}`} role="status">{connectionHint}</div> : null}
+        </div> : null}
       </section>
       <aside className={styles.planningInspector} aria-label="Architecture details">
         {selectedNode && selectedNodeService ? <>
@@ -1663,7 +1747,12 @@ export default function App() {
       includeLabels: true,
       includeOverlays: false
     });
-    cy.fit(bounds, 24);
+    const width = cy.width();
+    const height = cy.height();
+    const padding = Math.min(24, width / 8, height / 8);
+    const zoom = Math.min((width - 2 * padding) / bounds.w, (height - 2 * padding) / bounds.h);
+    if (zoom > 0 && zoom < cy.minZoom()) cy.minZoom(zoom);
+    cy.fit(bounds, padding);
   }, []);
 
   const adjustLiveZoom = useCallback((factor) => {
