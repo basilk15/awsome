@@ -27,6 +27,7 @@ import {
   upsertPlanningDocument
 } from './planning/documentLibrary.mjs';
 import { readTerraformPlan } from './planning/terraformPlan.mjs';
+import { downloadPlanningPng } from './planning/canvasExport.mjs';
 
 function browserStorage() {
   try {
@@ -75,6 +76,8 @@ export default function usePlanningDocument(serviceCatalog) {
   const [saveIssue, setSaveIssue] = useState(null);
   const [librarySummaries, setLibrarySummaries] = useState(initialLibrary.summaries || []);
   const [terraformReview, setTerraformReview] = useState(null);
+  const [pngExport, setPngExport] = useState(null);
+  const pngExporting = pngExport?.status === 'pending';
   const [, setHistoryVersion] = useState(0);
   const latestDocumentRef = useRef(planningDocument);
   const lastSavedDocumentIdRef = useRef(initialLoad.restored ? initialLoad.document.id : null);
@@ -433,6 +436,19 @@ export default function usePlanningDocument(serviceCatalog) {
     }
   }, [persistDocument, serviceCatalog]);
 
+  const exportArchitecturePng = useCallback(async () => {
+    const current = latestDocumentRef.current;
+    if (pngExporting || !current.nodes.length) return;
+
+    setPngExport({ documentId: current.id, status: 'pending' });
+    try {
+      await downloadPlanningPng(current, serviceCatalog);
+      setPngExport(null);
+    } catch {
+      setPngExport({ documentId: current.id, status: 'failed' });
+    }
+  }, [pngExporting, serviceCatalog]);
+
   return {
     planningDocument,
     nodes,
@@ -453,6 +469,9 @@ export default function usePlanningDocument(serviceCatalog) {
     terraformReview,
     finishTerraformReview,
     exportArchitecture,
+    exportArchitecturePng,
+    pngExporting,
+    pngExportFailed: pngExport?.status === 'failed' && pngExport.documentId === planningDocument.id,
     librarySummaries,
     readSavedArchitecture,
     openArchitecture,

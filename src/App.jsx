@@ -590,6 +590,9 @@ function PlanningWorkspace({ planning }) {
     terraformReview,
     finishTerraformReview,
     exportArchitecture,
+    exportArchitecturePng,
+    pngExporting,
+    pngExportFailed,
     librarySummaries,
     readSavedArchitecture,
     openArchitecture,
@@ -1411,6 +1414,9 @@ function PlanningWorkspace({ planning }) {
             <button className={styles.quietBtn} type="button" onClick={() => importInputRef.current?.click()}><Icon name="upload" size={15} /> Import JSON</button>
             <button className={styles.quietBtn} type="button" onClick={exportArchitecture}><Icon name="download" size={15} /> Export JSON</button>
             <button className={styles.quietBtn} type="button" onClick={exportArchitectureSvg}><Icon name="download" size={15} /> Export SVG</button>
+            <button className={styles.quietBtn} type="button" onClick={exportArchitecturePng} disabled={pngExporting || !nodes.length}>
+              <Icon name="download" size={15} /> {pngExporting ? 'Preparing PNG…' : 'Export PNG'}
+            </button>
             <button className={styles.quietBtn} type="button" onClick={duplicateArchitecture}><Icon name="layers" size={15} /> Duplicate architecture</button>
             <button className={styles.quietBtn} type="button" aria-haspopup="dialog" onClick={() => setComparisonOpen(true)}><Icon name="list" size={15} /> Compare architecture</button>
             <button className={`${styles.quietBtn} ${styles.deleteArchitectureAction}`} type="button" onClick={() => deleteArchitecture(planningDocument.id)}><Icon name="trash" size={14} /> Delete architecture</button>
@@ -1425,6 +1431,9 @@ function PlanningWorkspace({ planning }) {
       </div>
     </div>
     {feedback && !routineSaveFeedback ? <div className={`${styles.planningFeedback} ${styles[`planningFeedback${feedback.type.charAt(0).toUpperCase()}${feedback.type.slice(1)}`]}`} role={feedback.type === 'error' ? 'alert' : 'status'}><Icon name={feedback.type === 'error' ? 'info' : 'layers'} size={14} /><span>{feedback.text}</span></div> : null}
+    {pngExportFailed ? <div className={`${styles.planningFeedback} ${styles.planningFeedbackError}`} role="alert">
+      <Icon name="info" size={14} /><span>Could not export PNG. Try again or use Export SVG.</span>
+    </div> : null}
     {terraformReview ? <TerraformPlanReview review={terraformReview} onFinish={finishTerraformReview}
       onClose={() => fileActionsTriggerRef.current?.focus()} /> : null}
     <div className={styles.planningLayout} style={{ '--palette-width': `${paletteWidth}px` }}>

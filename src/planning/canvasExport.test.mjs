@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createPlanningSvgArtifact,
+  downloadPlanningPng,
   downloadPlanningSvgArtifact,
   escapeSvgText,
   renderPlanningArchitectureSvg,
@@ -104,4 +105,120 @@ test('uses browser APIs to trigger and later revoke an SVG download', () => {
   assert.equal(url, 'blob:planning');
   assert.deepEqual(calls.map(([type]) => type), ['create', 'click', 'timer', 'revoke']);
   assert.throws(() => downloadPlanningSvgArtifact({}, browser), /artifact/);
+});
+
+function pngBrowser({ decodeError, encode = true } = {}) {
+  const draw = [];
+  const downloads = [];
+  const created = [];
+  const revoked = [];
+  const timers = [];
+  const context = {
+    measureText: (label) => ({ width: Array.from(label).length * 7 }),
+    drawImage: (image) => draw.push([image.src, canvas.width, canvas.height])
+  };
+  const canvas = {
+    getContext: () => context,
+    toBlob(callback, type) {
+      assert.equal(type, 'image/png');
+      callback(encode ? new Blob([], { type }) : null);
+    }
+  };
+  const browser = {
+    Blob,
+    Image: class { async decode() { if (decodeError) throw decodeError; } },
+    URL: {
+      createObjectURL(blob) {
+        created.push(blob);
+        return `blob:${created.length}`;
+      },
+      revokeObjectURL: (url) => revoked.push(url)
+    },
+    document: {
+      createElement(tag) {
+        if (tag === 'canvas') return canvas;
+        assert.equal(tag, 'a');
+        return { click() { downloads.push([this.href, this.download]); } };
+      }
+    },
+    setTimeout: (callback) => timers.push(callback)
+  };
+  return { browser, draw, downloads, created, revoked, canvas, timers };
+}
+
+test('downloads a double-resolution PNG of the full diagram and releases both URLs', async () => {
+  const { browser, draw, downloads, created, revoked, canvas, timers } = pngBrowser();
+  await downloadPlanningPng({ ...document, name: 'Payments: August / 2026', viewport: { zoom: 2, pan: { x: -500, y: -800 } } }, catalog, browser);
+
+  assert.deepEqual(draw, [['blob:1', 1280, 800]]);
+  assert.equal(created[0].type, 'image/svg+xml;charset=utf-8');
+  const svg = await created[0].text();
+  assert.match(svg, /viewBox="-\d+ -\d+ 640 400" width="1280" height="800"/);
+  assert.match(svg, />Web API<\/tspan>/);
+  assert.match(svg, />Uploads<\/tspan>/);
+  assert.match(svg, />writes objects<\/text>/);
+  assert.equal(created[1].type, 'image/png');
+  assert.deepEqual(downloads, [['blob:2', 'payments-august-2026.png']]);
+  assert.deepEqual(revoked, ['blob:1']);
+  assert.equal(canvas.width, 0);
+  assert.equal(canvas.height, 0);
+  assert.equal(timers.length, 1);
+  timers[0]();
+  assert.deepEqual(revoked, ['blob:1', 'blob:2']);
+});
+
+test('keeps long visible labels within the diagram and preserves the full SVG titles', () => {
+  const name = 'ProductionTenantAuthorization'.repeat(4);
+  const label = 'Writes to the tenant event log '.repeat(6).trim();
+  const svg = renderPlanningArchitectureSvg({
+    nodes: [
+      { ...document.nodes[0], name, x: 0, y: 0, width: 126, height: 68 },
+      { ...document.nodes[1], x: 220, y: 0, width: 126, height: 68 }
+    ],
+    edges: [{ ...document.edges[0], label }]
+  }, catalog);
+
+  assert.ok(svg.includes(`<title>${name} (Amazon EC2)</title>`));
+  assert.ok(svg.includes(`<title>${label}</title>`));
+  assert.match(svg, /<tspan x="18" y="42">ProductionTe<\/tspan><tspan x="18" y="58">nantAuthori…<\/tspan>/);
+  assert.match(svg, /<text class="edge-label"[^>]*>Writes to t…<\/text>/);
+});
+
+test('measures replaced XML characters at their visible width', async () => {
+  const { browser, canvas, created } = pngBrowser();
+  canvas.getContext().measureText = (label) => ({ width: label.replace(/\u0000/g, '').length * 8 });
+  await downloadPlanningPng({
+    nodes: [{ ...document.nodes[0], name: `API${'\u0000'.repeat(40)}`, width: 126, height: 68 }]
+  }, catalog, browser);
+
+  const svg = await created[0].text();
+  assert.match(svg, /y="112">API\ufffd{9}<\/tspan>/u);
+  assert.match(svg, /y="128">\ufffd{11}…<\/tspan>/u);
+});
+
+test('scales wide and tall diagrams down proportionally before allocating the canvas', async () => {
+  const plans = [
+    { nodeSize: { width: 3000, height: 84 }, expected: [4096, 526] },
+    { nodeSize: { width: 168, height: 3000 }, expected: [842, 4096] }
+  ];
+  for (const { nodeSize, expected } of plans) {
+    const { browser, draw } = pngBrowser();
+    await downloadPlanningPng({ nodes: [{ ...document.nodes[0], ...nodeSize, x: 0, y: 0 }] }, catalog, browser);
+    assert.deepEqual(draw, [['blob:1', ...expected]]);
+  }
+});
+
+test('reports decode and encoding failures without downloading or retaining the SVG', async () => {
+  for (const [options, failure] of [
+    [{ decodeError: new Error('Image decode failed') }, /decode failed/],
+    [{ encode: false }, /encoded as PNG/]
+  ]) {
+    const { browser, downloads, created, revoked, canvas } = pngBrowser(options);
+    await assert.rejects(downloadPlanningPng(document, catalog, browser), failure);
+    assert.deepEqual(downloads, []);
+    assert.equal(created.length, 1);
+    assert.deepEqual(revoked, ['blob:1']);
+    assert.equal(canvas.width, 0);
+    assert.equal(canvas.height, 0);
+  }
 });
