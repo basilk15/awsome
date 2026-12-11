@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { resourceInventoryRows } from './resourceInventory.mjs';
 import { indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
+import { formatTopologyTrace, INCOMPLETE_INVENTORY_NOTICE, traceStepCaption } from './topologyTrace.mjs';
 import styles from '../styles/Home.module.css';
 
 const views = [
@@ -46,15 +47,25 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
     [index, start, end, ready, view]);
   const coverage = useMemo(() => view === 'plan' ? reviewPlan(rows, plan, context.profile, regions) : null,
     [view, rows, plan, context, regions]);
+  const incompleteInventory = graph.warnings?.length > 0;
   function openPath() {
     const ids = new Set([start, ...path.map(step => step.id)]);
     onPlan({ nodes: graph.nodes.filter(({ data }) => ids.has(data.id)), edges: path.map(step => step.edge) });
+  }
+  function downloadTrace() {
+    const report = formatTopologyTrace({ context, regions, directed, start, path, byId, edgeLabel, incompleteInventory });
+    const url = URL.createObjectURL(new Blob([report], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'awsome-topology-trace.txt';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
   return <section className={styles.analysis} aria-label="Topology analysis">
     <header><h2>Topology analysis</h2><p>{context.profile} · {regions.join(', ')} · {rows.length} scanned resources</p></header>
     <nav aria-label="Analysis tools">{views.map(([key, title]) => <button key={key} type="button"
       aria-pressed={view === key} onClick={() => setView(key)}>{title}</button>)}</nav>
-    {graph.warnings?.length > 0 && <p className={styles.comparisonCaution}>This scan has incomplete inventory. Some resources and connections may be missing.</p>}
+    {incompleteInventory && <p className={styles.comparisonCaution}>{INCOMPLETE_INVENTORY_NOTICE}</p>}
     {view !== 'plan' ? <>
       <p>{view === 'path' ? 'Find the shortest chain of recorded relationships between two resources.' :
         'Remove one resource from a local simulation and see which others lose their connection to the anchor. This measures graph connectivity, not traffic or service availability.'}</p>
@@ -67,8 +78,11 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
       {ready && view === 'path' && (path ? <>
         <h3>{path.length} relationship{path.length === 1 ? '' : 's'} on this path</h3>
         <ol className={styles.pathSteps}><li>{byId.get(start).name}</li>{path.map(step =>
-          <li key={step.id}><small>{step.forward ? '→' : '←'} {edgeLabel(step.edge).data.fullLabel}</small>{byId.get(step.id).name}</li>)}</ol>
-        <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={openPath}>Open path in planner</button>
+          <li key={step.id}><small>{traceStepCaption(step, edgeLabel)}</small>{byId.get(step.id).name}</li>)}</ol>
+        <div className={styles.actionsGroup}>
+          <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={openPath}>Open path in planner</button>
+          <button type="button" className={styles.secondaryBtn} onClick={downloadTrace}>Download trace</button>
+        </div>
       </> : <p role="status">No matching path in this scan.</p>)}
       {ready && view === 'removal' && (removal ? <>
         <h3>{removal.detached.length} {removal.detached.length === 1 ? 'resource loses its' : 'resources lose their'} connection</h3>
