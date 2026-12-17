@@ -4,7 +4,7 @@ import ResourceInventory from './ResourceInventory.jsx';
 import TerraformPlanReview from './planning/TerraformPlanReview.jsx';
 import { inventoryResourceId, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { buildSnapshotComparison, savedScanComparisonIssue } from './liveSnapshots.mjs';
+import { buildSnapshotComparison, formatSavedScanTime, savedScanComparisonIssue, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
 import SnapshotComparison from './SnapshotComparison.jsx';
 import ArchitectureComparison from './planning/ArchitectureComparison.jsx';
 import ArchitectureTemplates from './planning/ArchitectureTemplates.jsx';
@@ -1668,8 +1668,8 @@ export default function App() {
   const [availableRegions, setAvailableRegions] = useState([]);
   const [sourceHint, setSourceHint] = useState('');
   const [scanProgress, setScanProgress] = useState(null);
-  const [snapshots, setSnapshots] = useState([]);
-  const [selectedSnapshotId, setSelectedSnapshotId] = useState('');
+  const [savedScanPicker, setSavedScanPicker] = useState({ snapshots: [], query: '', selectedId: '' });
+  const { snapshots, query: savedScanQuery } = savedScanPicker;
   const [currentSnapshotId, setCurrentSnapshotId] = useState('');
   const [comparison, setComparison] = useState(null);
   const [status, setStatus] = useState('');
@@ -1717,15 +1717,14 @@ export default function App() {
   const displayedScan = topologyContext && {
     ...topologyContext, id: currentSnapshotId, capturedAt: Date.parse(topologyContext.loadedAt), graph: topologyGraph
   };
-  const selectedSavedScan = snapshots.find((item) => item.id === selectedSnapshotId);
+  const { matches: visibleSnapshots, selected: selectedSavedScan } = useMemo(() => savedScanPickerResults(savedScanPicker), [savedScanPicker]);
   const comparisonIssue = savedScanComparisonIssue(selectedSavedScan, displayedScan);
 
-  const refreshSnapshotList = useCallback(async (preferredId = '') => {
+  const refreshSnapshotList = useCallback(async (preferredId) => {
     const request = ++snapshotListRequestRef.current;
     const items = await window.awsomeDesktop.invoke('list_snapshots');
     if (request === snapshotListRequestRef.current && Array.isArray(items)) {
-      setSnapshots(items);
-      setSelectedSnapshotId(items.some(item => item.id === preferredId) ? preferredId : items[0]?.id || '');
+      setSavedScanPicker((picker) => updateSavedScanList(picker, items, preferredId));
     }
     return items;
   }, []);
@@ -2276,11 +2275,11 @@ export default function App() {
   }, []);
 
   const openSavedSnapshot = useCallback(async () => {
-    if (!selectedSnapshotId || selectedSnapshotId === currentSnapshotId) return;
+    if (!selectedSavedScan || selectedSavedScan.id === currentSnapshotId) return;
     setError('');
     setStatus('Opening saved scan…');
     try {
-      const saved = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSnapshotId });
+      const saved = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSavedScan.id });
       const regions = graphRegions(saved.graph, saved.region);
       const context = { profile: saved.profile, region: regions.join(', '), regions, loadedAt: new Date(Number(saved.capturedAt)).toISOString(), origin: 'saved' };
       const { nodes, edges } = showTopology(saved.graph, context, saved.id);
@@ -2290,13 +2289,13 @@ export default function App() {
       setStatus('');
       setError(`Could not open saved scan: ${err?.message || err}`);
     }
-  }, [currentSnapshotId, selectedSnapshotId, showTopology]);
+  }, [currentSnapshotId, selectedSavedScan, showTopology]);
 
   const compareSavedSnapshot = async () => {
     if (!selectedSavedScan || comparisonIssue) return;
     setError('');
     try {
-      const selected = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSnapshotId });
+      const selected = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSavedScan.id });
       const issue = savedScanComparisonIssue(selected, displayedScan);
       if (issue) throw new Error(issue);
       setLiveView(view => view === 'analysis' ? 'canvas' : view);
@@ -2306,35 +2305,28 @@ export default function App() {
 
   const applySnapshotRemoval = useCallback(async (removedIds, message) => {
     const ids = new Set(removedIds);
-    const remaining = snapshots.filter((item) => !ids.has(item.id));
-    const preferredId = ids.has(selectedSnapshotId) ? remaining[0]?.id || '' : selectedSnapshotId;
-    setSnapshots(remaining);
-    setSelectedSnapshotId(preferredId);
+    setSavedScanPicker((picker) => updateSavedScanList(picker, picker.snapshots.filter((item) => !ids.has(item.id))));
     setCurrentSnapshotId((id) => ids.has(id) ? '' : id);
     setComparison(null);
     setError('');
     setStatus(message);
     try {
-      await refreshSnapshotList(preferredId);
+      await refreshSnapshotList();
     } catch (err) {
       setError(`${message} Could not refresh the saved scans list: ${err?.message || err}`);
     }
-  }, [refreshSnapshotList, selectedSnapshotId, snapshots]);
+  }, [refreshSnapshotList]);
 
   const deleteSavedSnapshot = useCallback(async () => {
-    if (!selectedSnapshotId) return;
-    const selected = snapshots.find((item) => item.id === selectedSnapshotId);
-    if (!selected) {
-      setError('The selected saved scan is no longer available.');
-      return;
-    }
-    const message = `Delete this saved scan from this device?\n\n${selected.profile} / ${selected.region}\n${new Date(Number(selected.capturedAt)).toLocaleString()}\nScan ID: ${selected.id}\n\nThis cannot be undone.`;
+    if (!selectedSavedScan) return;
+    const { id, profile, region, capturedAt } = selectedSavedScan;
+    const message = `Delete this saved scan from this device?\n\n${profile} / ${region}\n${formatSavedScanTime(capturedAt)}\nScan ID: ${id}\n\nThis cannot be undone.`;
     if (!window.confirm(message)) return;
     try {
-      await window.awsomeDesktop.invoke('delete_snapshot', { id: selectedSnapshotId });
-      await applySnapshotRemoval([selectedSnapshotId], 'Saved snapshot deleted.');
+      await window.awsomeDesktop.invoke('delete_snapshot', { id });
+      await applySnapshotRemoval([id], 'Saved snapshot deleted.');
     } catch (err) { setError(`Could not delete snapshot: ${err?.message || err}`); }
-  }, [applySnapshotRemoval, selectedSnapshotId, snapshots]);
+  }, [applySnapshotRemoval, selectedSavedScan]);
 
   const pruneSavedSnapshots = useCallback(async () => {
     setError('');
@@ -2523,14 +2515,27 @@ export default function App() {
         <details className={styles.scanHistory}>
           <summary><Icon name="layers" size={15} /> Saved scans <span>{snapshots.length}</span><Icon name="chevronDown" size={14} /></summary>
           <div className={styles.snapshotBar} role="group" aria-label="Saved scans">
+            <div className={styles.snapshotSearch}>
+              <input type="search" aria-label="Search saved scans" aria-controls="saved-snapshot" placeholder="Search by profile, region, or date" value={savedScanQuery}
+                disabled={sourceBusy || (!snapshots.length && !savedScanQuery)} onChange={(event) => {
+                  const query = event.target.value;
+                  setSavedScanPicker((picker) => ({ ...picker, query }));
+                }} />
+              <span role="status">{savedScanQuery.trim() && snapshots.length ? `${visibleSnapshots.length} of ${snapshots.length} scans` : ''}</span>
+            </div>
             <label htmlFor="saved-snapshot">Saved scans</label>
-            <select id="saved-snapshot" value={selectedSnapshotId} onChange={(event) => setSelectedSnapshotId(event.target.value)} disabled={sourceBusy || !snapshots.length}
+            <select id="saved-snapshot" value={selectedSavedScan?.id ?? ''} disabled={sourceBusy || !visibleSnapshots.length}
+              onChange={(event) => {
+                const selectedId = event.target.value;
+                setSavedScanPicker((picker) => ({ ...picker, selectedId }));
+              }}
               aria-describedby={comparisonIssue ? 'saved-scan-comparison-hint' : undefined}>
-              {!snapshots.length ? <option value="">No saved scans</option> : snapshots.map((item) => <option key={item.id} value={item.id}>{item.id === currentSnapshotId ? 'Viewing · ' : ''}{item.profile} / {item.region} · {new Date(Number(item.capturedAt)).toLocaleString()} · {item.nodes} resource{item.nodes === 1 ? '' : 's'}</option>)}
+              {!selectedSavedScan ? <option value="" disabled>{!snapshots.length ? 'No saved scans' : visibleSnapshots.length ? 'Choose a saved scan' : 'No matching scans'}</option> : null}
+              {visibleSnapshots.map((item) => <option key={item.id} value={item.id}>{item.id === currentSnapshotId ? 'Viewing · ' : ''}{item.profile} / {item.region} · {formatSavedScanTime(item.capturedAt)} · {item.nodes} resource{item.nodes === 1 ? '' : 's'}</option>)}
             </select>
-            <button className={styles.secondaryBtn} type="button" disabled={sourceBusy || !selectedSnapshotId || selectedSnapshotId === currentSnapshotId} onClick={() => runSnapshotAction('open', openSavedSnapshot)}>Open saved scan</button>
+            <button className={styles.secondaryBtn} type="button" disabled={sourceBusy || !selectedSavedScan || selectedSavedScan.id === currentSnapshotId} onClick={() => runSnapshotAction('open', openSavedSnapshot)}>Open saved scan</button>
             <button className={styles.secondaryBtn} type="button" ref={compareButtonRef} disabled={sourceBusy || !selectedSavedScan || Boolean(comparisonIssue)} onClick={() => runSnapshotAction('compare', compareSavedSnapshot)}>Compare with canvas</button>
-            <button className={styles.secondaryBtn} type="button" disabled={sourceBusy || !selectedSnapshotId} onClick={() => runSnapshotAction('delete', deleteSavedSnapshot)} aria-label="Delete selected saved scan"><Icon name="trash" size={15} /></button>
+            <button className={styles.secondaryBtn} type="button" disabled={sourceBusy || !selectedSavedScan} onClick={() => runSnapshotAction('delete', deleteSavedSnapshot)} aria-label="Delete selected saved scan"><Icon name="trash" size={15} /></button>
             <details className={styles.retentionMenu}><summary>Storage</summary><div><strong>{snapshots.length} saved scans · {(snapshots.reduce((sum, item) => sum + (item.bytes || 0), 0) / 1024 / 1024).toFixed(1)} MB</strong><label>Keep newest per source<select value={retentionCount} disabled={sourceBusy} onChange={(event) => setRetentionCount(Number(event.target.value))}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className={styles.secondaryBtn} type="button" disabled={sourceBusy || !snapshots.length} onClick={() => runSnapshotAction('prune', pruneSavedSnapshots)}>{snapshotAction === 'prune' ? 'Checking saved scans…' : 'Review cleanup'}</button></div></details>
             <div className={styles.comparisonHint} id="saved-scan-comparison-hint" role="status">{comparisonIssue}</div>
           </div>

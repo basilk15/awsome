@@ -1,5 +1,27 @@
 import { graphRegions, sameScanSource, splitLiveGraphId } from './liveRegions.mjs';
 
+export function formatSavedScanTime(capturedAt) {
+  return new Date(Number(capturedAt)).toLocaleString();
+}
+
+export function savedScanPickerResults({ snapshots, query, selectedId }) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = terms.length ? snapshots.filter(({ profile, region, capturedAt }) => {
+    const metadata = `${profile} ${region} ${formatSavedScanTime(capturedAt)}`.toLowerCase();
+    return terms.every((term) => metadata.includes(term));
+  }) : snapshots;
+  return { matches, selected: matches.find((item) => item.id === selectedId) };
+}
+
+export function updateSavedScanList(picker, snapshots, preferredId = picker.selectedId) {
+  const searching = Boolean(picker.query.trim());
+  const candidateId = searching ? picker.selectedId : preferredId;
+  const selectedId = snapshots.some((item) => item.id === candidateId)
+    ? candidateId
+    : (searching ? '' : snapshots[0]?.id ?? '');
+  return { ...picker, snapshots, selectedId };
+}
+
 export function savedScanComparisonIssue(selected, displayed) {
   if (!selected) return '';
   if (!displayed) return 'Open or scan a topology first.';

@@ -2,6 +2,60 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as snapshots from './liveSnapshots.mjs';
 import { buildSnapshotComparison, compareTopologySnapshots, savedScanComparisonIssue, snapshotChangeCount, snapshotUncertainCount } from './liveSnapshots.mjs';
+import { formatSavedScanTime, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
+
+const newestScan = { id: 'newest', profile: 'Platform', region: 'us-east-1, eu-west-1', capturedAt: String(new Date(2026, 5, 18, 14, 37, 51).getTime()), nodes: 20 };
+const olderScan = { ...newestScan, id: 'older', capturedAt: String(new Date(2025, 2, 3, 6, 15, 0).getTime()) };
+const devScan = { ...newestScan, id: 'dev', profile: 'Development', region: 'us-west-2' };
+const scanHistory = [newestScan, devScan, olderScan];
+
+test('saved scan search matches all terms across its profile, regions and displayed local capture date and time', () => {
+  const search = (query) => savedScanPickerResults({ snapshots: scanHistory, query }).matches;
+  const localTime = new Date(Number(newestScan.capturedAt)).toLocaleString();
+  assert.equal(formatSavedScanTime(newestScan.capturedAt), localTime);
+  assert.deepEqual(search(`  pLaTfOrM\tEU-WEST-1   us-east-1 ${localTime.toUpperCase()}  `), [newestScan]);
+  assert.deepEqual(search('PLATFORM'), [newestScan, olderScan]);
+  assert.deepEqual(search('platform us-west-2'), []);
+  assert.deepEqual(search('newest'), []);
+  assert.deepEqual(search('resources'), []);
+  assert.deepEqual(search('  \t '), scanHistory);
+});
+
+test('filtering keeps the remembered scan and exposes only a visible selection', () => {
+  const picker = { snapshots: scanHistory, query: '', selectedId: olderScan.id };
+  assert.equal(savedScanPickerResults({ ...picker, query: 'platform' }).selected, olderScan);
+  assert.deepEqual(savedScanPickerResults({ ...picker, query: 'development' }), { matches: [devScan], selected: undefined });
+  assert.deepEqual(savedScanPickerResults({ ...picker, query: 'missing' }), { matches: [], selected: undefined });
+  assert.equal(savedScanPickerResults(picker).selected, olderScan);
+
+  const changedSelection = { ...picker, query: 'development', selectedId: devScan.id };
+  assert.equal(savedScanPickerResults(changedSelection).selected, devScan);
+  assert.equal(savedScanPickerResults({ ...changedSelection, query: '' }).selected, devScan);
+});
+
+test('refresh and removal preserve the remembered scan during search while it is still in history', () => {
+  const picker = { snapshots: scanHistory, query: 'development', selectedId: olderScan.id };
+  const refreshed = updateSavedScanList(picker, scanHistory, newestScan.id);
+  assert.equal(savedScanPickerResults(refreshed).selected, undefined);
+  assert.equal(savedScanPickerResults({ ...refreshed, query: '' }).selected, olderScan);
+
+  const selected = { ...refreshed, selectedId: devScan.id };
+  assert.equal(savedScanPickerResults(updateSavedScanList(selected, [devScan])).selected, devScan);
+  const removed = updateSavedScanList(selected, [newestScan, olderScan]);
+  assert.equal(removed.selectedId, '');
+  assert.equal(savedScanPickerResults({ ...removed, query: '' }).selected, undefined);
+  const removedWithMatches = updateSavedScanList({ ...refreshed, query: 'platform' }, [newestScan, devScan]);
+  assert.deepEqual(savedScanPickerResults(removedWithMatches), { matches: [newestScan], selected: undefined });
+});
+
+test('unfiltered list updates keep the preferred or remembered scan and fall back to the newest', () => {
+  const picker = { snapshots: [], query: '  ', selectedId: '' };
+  assert.equal(updateSavedScanList(picker, scanHistory).selectedId, newestScan.id);
+  const preferred = updateSavedScanList(picker, scanHistory, olderScan.id);
+  assert.equal(updateSavedScanList(preferred, scanHistory).selectedId, olderScan.id);
+  assert.equal(updateSavedScanList(preferred, [devScan]).selectedId, devScan.id);
+  assert.equal(updateSavedScanList(preferred, []).selectedId, '');
+});
 
 test('saved scan comparison requires a different scan from the same profile and regions', () => {
   const selected = { id: 'saved', profile: 'team', region: 'us-east-1, eu-west-1' };

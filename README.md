@@ -36,6 +36,8 @@ Choose **Analyze** from a live or offline scan to work with its full inventory.
 
 Successful scans are saved on the device. **Open saved scan** works offline and keeps the profile and regions set for your next AWS scan. **Compare with canvas** compares two different scans that used the same profile and region set. Changes are reported from the earlier scan to the later scan. When you scan the same profile and region set again, awsome automatically compares the result with the most recent saved scan for that source.
 
+Search **Saved scans** by profile, region, or the displayed local capture date and time. Every space-separated term must match. Clearing the search restores the full list and keeps your last selection if that scan is still available.
+
 The **Storage** control shows saved-scan disk use and previews the exact files that cleanup would remove. Cleanup keeps the selected number of newest scans per profile and region set, and rechecks the candidate list before deleting. Snapshot files contain resource inventory and metadata; protect the app data directory accordingly.
 
 ## Planning mode
