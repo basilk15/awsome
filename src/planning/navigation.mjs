@@ -1,4 +1,4 @@
-import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, PLANNING_CANVAS_SIZE } from './liveTopology.mjs';
+import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, overlapsAny, PLANNING_CANVAS_SIZE, PLANNING_NODE_GAP } from './liveTopology.mjs';
 import { DEFAULT_PLANNING_ZOOM, MIN_PLANNING_ZOOM } from '../planningDocument.mjs';
 
 export function findPlanningNodes(nodes, catalog, query) {
@@ -58,4 +58,56 @@ export function fitPlanningNodes(nodes, viewport) {
   ));
   const pan = panToPlanningNode({ x: left, y: top, width, height }, zoom, viewport);
   return { zoom, pan };
+}
+
+export function findServicePlacement(nodes, viewport, zoom, pan, source, overview) {
+  const width = source?.width || DEFAULT_NODE_WIDTH;
+  const height = source?.height || DEFAULT_NODE_HEIGHT;
+  const gap = PLANNING_NODE_GAP;
+  const maxX = PLANNING_CANVAS_SIZE - width;
+  const maxY = PLANNING_CANVAS_SIZE - height;
+  const inset = 18;
+  const start = {
+    x: Math.min(maxX, Math.max(0, inset - pan.x / zoom)),
+    y: Math.min(maxY, Math.max(0, inset - pan.y / zoom))
+  };
+  const candidates = source ? [
+    { x: source.x + width + gap, y: source.y },
+    { x: source.x, y: source.y + height + gap },
+    { x: source.x - width - gap, y: source.y },
+    { x: source.x, y: source.y - height - gap }
+  ] : [];
+  candidates.push(start);
+  for (let y = inset; y <= maxY; y += height + gap) {
+    for (let x = inset; x <= maxX; x += width + gap) candidates.push({ x, y });
+  }
+
+  function revealAxis(position, size, dimension, current) {
+    const near = (inset - position) * zoom;
+    const far = dimension - (position + size + inset) * zoom;
+    const desired = Math.max(near, Math.min(current, far));
+    return Math.min(0, Math.max(dimension - PLANNING_CANVAS_SIZE * zoom, desired));
+  }
+
+  let best = { ...start, pan };
+  let leastMovement = Infinity;
+  for (const point of candidates) {
+    if (point.x < 0 || point.y < 0 || point.x > maxX || point.y > maxY) continue;
+    if (overlapsAny({ ...point, width, height }, nodes)) continue;
+    const x = revealAxis(point.x, width, viewport.width, pan.x);
+    const y = revealAxis(point.y, height, viewport.height, pan.y);
+    if (overview) {
+      const left = viewport.left + point.x * zoom + x;
+      const top = viewport.top + point.y * zoom + y;
+      if (left < overview.right && left + width * zoom > overview.left
+        && top < overview.bottom && top + height * zoom > overview.top) continue;
+    }
+    const movement = Math.abs(x - pan.x) + Math.abs(y - pan.y);
+    if (movement < leastMovement) {
+      best = { ...point, pan: { x, y } };
+      leastMovement = movement;
+      if (movement === 0) break;
+    }
+  }
+  return best;
 }

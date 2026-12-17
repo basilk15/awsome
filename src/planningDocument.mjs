@@ -15,6 +15,26 @@ export const MAX_PLANNING_EDGES = 5000;
 export const MAX_PLANNING_NODE_NAME_LENGTH = 160;
 export const MAX_PLANNING_RESOURCE_ID_LENGTH = 240;
 
+export function isSourceLinkedPlanningNode(node) {
+  return Boolean(
+    node.provenance || node.liveNodeId || node.resourceId || node.liveResourceType
+    || node.originalResourceLabel || node.profile || node.region
+    || node.terraformAddress || node.terraformResourceType
+  );
+}
+
+export function changePlanningNodeService(node, serviceKey, catalogByKey) {
+  if (node.serviceKey === serviceKey || isSourceLinkedPlanningNode(node)) return node;
+  const currentService = catalogByKey.get(node.serviceKey);
+  const nextService = catalogByKey.get(serviceKey);
+  if (!currentService || !nextService) return node;
+  return {
+    ...node,
+    serviceKey,
+    name: node.name === currentService.name ? nextService.name : node.name
+  };
+}
+
 export class PlanningDocumentError extends Error {
   constructor(message, code = 'invalid_document') {
     super(message);

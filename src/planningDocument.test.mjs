@@ -4,8 +4,10 @@ import {
   PLANNING_DOCUMENT_SCHEMA,
   PLANNING_DOCUMENT_STORAGE_KEY,
   PLANNING_DOCUMENT_VERSION,
+  changePlanningNodeService,
   createPlanningDocument,
   deserializePlanningDocument,
+  isSourceLinkedPlanningNode,
   loadPlanningDocument,
   normalizePlanningDocument,
   planningTopologyFingerprint,
@@ -30,6 +32,45 @@ function exampleDocument() {
     viewport: { zoom: 1.2, pan: { x: -120, y: -80 } }
   };
 }
+
+const catalogByKey = new Map(catalog.map((service) => [service.key, service]));
+
+test('changing a planning service replaces its catalog default name and preserves geometry and ID', () => {
+  const node = { ...exampleDocument().nodes[0], name: 'Amazon EC2', x: 40.375, height: 90.25 };
+  const changed = changePlanningNodeService(node, 's3', catalogByKey);
+  assert.deepEqual(changed, { ...node, serviceKey: 's3', name: 'Amazon S3' });
+  assert.equal(node.serviceKey, 'ec2');
+});
+
+test('changing a planning service preserves custom names and skips no-op selections', () => {
+  const node = { ...exampleDocument().nodes[0], name: 'Amazon EC2 ' };
+  assert.deepEqual(changePlanningNodeService(node, 's3', catalogByKey), { ...node, serviceKey: 's3' });
+  assert.equal(changePlanningNodeService(node, 'ec2', catalogByKey), node);
+  assert.equal(changePlanningNodeService(node, 'missing', catalogByKey), node);
+});
+
+test('source-linked nodes keep their service type, including legacy identity without provenance', () => {
+  const document = exampleDocument();
+  const sourceMetadata = [
+    { provenance: 'imported-from-live' },
+    { provenance: 'imported-from-terraform' },
+    { liveNodeId: 'us-east-1::instance:i-123' },
+    { resourceId: 'i-123' },
+    { liveResourceType: 'instance' },
+    { originalResourceLabel: 'Worker' },
+    { profile: 'fixture' },
+    { region: 'us-east-1' },
+    { terraformAddress: 'aws_instance.web' },
+    { terraformResourceType: 'aws_instance' }
+  ];
+  for (const metadata of sourceMetadata) {
+    const { serviceKey, ...node } = document.nodes[0];
+    const legacy = { ...document, version: 0, nodes: [{ ...node, ...metadata, service: { key: serviceKey } }, document.nodes[1]] };
+    const [imported] = normalizePlanningDocument(legacy, catalog).nodes;
+    assert.equal(isSourceLinkedPlanningNode(imported), true, JSON.stringify(metadata));
+    assert.equal(changePlanningNodeService(imported, 's3', catalogByKey), imported, JSON.stringify(metadata));
+  }
+});
 
 test('topology changes exclude layout and viewport changes', () => {
   const original = exampleDocument();

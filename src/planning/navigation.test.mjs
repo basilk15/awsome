@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { findServicePlacement } from './navigation.mjs';
+import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH } from './liveTopology.mjs';
 
 test('finds placed services by name, catalog type and imported resource metadata', async () => {
   const { findPlanningNodes } = await import('./navigation.mjs');
@@ -49,4 +51,58 @@ test('fits a full-width architecture at a narrow viewport without growing small 
   assert((edge.y + edge.height) * viewport.zoom + viewport.pan.y <= 340);
   assert.equal(fitPlanningNodes([small], { width: 800, height: 500 }).zoom, 1.15);
   assert.equal(fitPlanningNodes([], { width: 800, height: 500 }), null);
+});
+
+test('adds three services and a copy within the current view without moving existing cards', () => {
+  const zoom = 1.15;
+  const viewport = { width: 534, height: 454 };
+  for (const pan of [{ x: 0, y: 0 }, { x: -640, y: -725 }]) {
+    const nodes = [];
+    for (let index = 0; index < 4; index++) {
+      const source = index === 3 ? nodes[2] : undefined;
+      const { x, y, pan: nextPan } = findServicePlacement(nodes, viewport, zoom, pan, source);
+      assert.deepEqual(nextPan, pan);
+      const width = DEFAULT_NODE_WIDTH;
+      const height = DEFAULT_NODE_HEIGHT;
+      assert.ok(x * zoom + pan.x >= 0 && (x + width) * zoom + pan.x <= viewport.width);
+      assert.ok(y * zoom + pan.y >= 0 && (y + height) * zoom + pan.y <= viewport.height);
+      assert.ok(nodes.every(node => x >= node.x + node.width || x + width <= node.x
+        || y >= node.y + node.height || y + height <= node.y));
+      nodes.push(Object.freeze({ x, y, width, height }));
+    }
+  }
+});
+
+test('reveals an adjacent resized copy with a small pan when the source fills the view', () => {
+  const source = { x: 18, y: 18, width: 300, height: 100 };
+  const viewport = { width: 340, height: 244 };
+  const result = findServicePlacement([source], viewport, 1, { x: 0, y: 0 }, source);
+  assert.equal(result.x, source.x);
+  assert.ok(result.y >= source.y + source.height);
+  assert.equal(result.pan.x, 0);
+  assert.ok(result.pan.y < 0 && result.pan.y >= -source.y);
+  assert.ok(result.y + source.height + result.pan.y <= viewport.height);
+});
+
+test('keeps an added or duplicated card clear of the expanded overview after panning', () => {
+  const viewport = { left: 289, top: 217, width: 534, height: 454 };
+  const overview = { left: 301, top: 499, right: 445, bottom: 659 };
+  const zoom = 1.15;
+  const pan = { x: 0, y: 0 };
+  const nodes = [];
+  function place(source) {
+    const { x, y, pan: nextPan } = findServicePlacement(nodes, viewport, zoom, pan, source, overview);
+    const left = viewport.left + x * zoom + nextPan.x;
+    const top = viewport.top + y * zoom + nextPan.y;
+    const right = left + DEFAULT_NODE_WIDTH * zoom;
+    const bottom = top + DEFAULT_NODE_HEIGHT * zoom;
+    assert.ok(left >= viewport.left && top >= viewport.top && right <= viewport.left + viewport.width && bottom <= viewport.top + viewport.height);
+    assert.ok(left >= overview.right || right <= overview.left || top >= overview.bottom || bottom <= overview.top);
+    nodes.push({ x, y, width: DEFAULT_NODE_WIDTH, height: DEFAULT_NODE_HEIGHT });
+    return nextPan;
+  }
+  for (let i = 0; i < 3; i++) place();
+  place(nodes[2]);
+  assert.deepEqual(place(), pan);
+  place(nodes[4]);
 });

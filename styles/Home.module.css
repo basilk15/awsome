@@ -216,10 +216,11 @@
 .documentMenuOptionCurrent:hover { border-color: #bdd8f2; background: #e6f1fc; }
 .documentMenuOptionGlyph { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; color: #6285a9; border: 1px solid #d9e5f0; border-radius: 8px; background: #f7faff; }
 .documentMenuOptionCurrent .documentMenuOptionGlyph { color: #3477b9; border-color: #c5dbf0; background: #f8fbff; }
-.documentMenuOptionText { display: grid; min-width: 0; flex: 1 1 auto; gap: 3px; }
-.documentMenuOptionText strong { overflow: hidden; color: #263b53; font-size: 13px; font-weight: 740; letter-spacing: -.01em; text-overflow: ellipsis; white-space: nowrap; }
+.documentMenuOptionText { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; flex: 1 1 auto; gap: 3px; }
+.documentMenuOptionText strong { color: #263b53; font-size: 13px; font-weight: 740; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .documentMenuOptionText small { color: #71859a; font-size: 11px; font-weight: 550; white-space: nowrap; }
 .documentMenuOptionText small i { padding: 0 3px; color: #a0b0bf; font-style: normal; }
+.documentMenuOptionText .documentMenuOptionCue { color: var(--muted); white-space: normal; overflow-wrap: anywhere; }
 .documentMenuOptionCheck { display: grid; width: 22px; height: 22px; flex: 0 0 auto; place-items: center; color: #fff; border: 1px solid #d9e3ed; border-radius: 50%; background: #fff; }
 .documentMenuOptionCurrent .documentMenuOptionCheck { border-color: #4387c8; background: #4387c8; box-shadow: 0 0 0 3px rgba(67,135,200,.12); }
 @keyframes documentMenuIn { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
@@ -229,7 +230,8 @@
 .planningFeedbackSuccess { color: #256746; border-color: #cce9da; background: #f2fbf6; }
 .planningFeedbackInfo { color: #315f94; border-color: #d1e3f7; background: #f3f8fe; }
 .planningFeedbackError { color: #9a3b45; border-color: #f0cbd0; background: #fff6f7; }
-.planningLayout { display: grid; grid-template-columns: minmax(0, var(--palette-width, 252px)) minmax(0, 1fr) 240px; flex: 1 0 450px; min-height: 0; gap: 12px; }
+.planningLayout { display: grid; grid-template-columns: minmax(0, var(--palette-width, 252px)) minmax(0, 1fr); flex: 1 0 450px; min-height: 0; gap: 12px; }
+.planningLayout:has(> .planningInspector) { grid-template-columns: minmax(0, var(--palette-width, 252px)) minmax(0, 1fr) 240px; }
 .servicePalette, .planningCanvasPanel, .planningInspector { min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .servicePalette { position: relative; display: flex; flex-direction: column; overflow: visible; }
 .servicePaletteRemovalTarget { border-color: #5ab98b; box-shadow: 0 0 0 3px rgba(36,168,105,.17), 0 5px 18px rgba(29,125,78,.15); }
@@ -335,7 +337,7 @@
 .planningNode .serviceIcon { width: var(--node-icon-size, 42px); height: var(--node-icon-size, 42px); border-radius: var(--node-icon-radius, 8px); }
 .planningNode .serviceIcon img { width: var(--node-icon-image-size, 32px); height: var(--node-icon-image-size, 32px); }
 .planningNode .serviceIcon span { font-size: calc(var(--node-label-size, 12px) * .8); }
-.planningNode > span:not(.nodeResizeHandle) { min-width: 0; max-width: calc(100% - var(--node-icon-size, 42px) - var(--node-content-gap, 9px) - 22px); overflow-wrap: break-word; font-family: var(--font-ui); font-size: var(--node-label-size, 15px); font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
+.planningNodeLabel { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--node-label-lines, 3); min-width: 0; margin-right: max(0px, 27px - var(--node-content-padding)); overflow: hidden; overflow-wrap: anywhere; font-family: var(--font-ui); font-size: var(--node-label-size, 15px); font-weight: 650; letter-spacing: -.01em; line-height: 1.3; }
 .planningNodeDragging, .planningNodeDragging:hover { cursor: grabbing; transform: none; transition: none; }
 .planningNodeSelected { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.17), 0 6px 17px rgba(30,78,137,.15); }
 .planningNodeSource { border-color: #16a26e; box-shadow: 0 0 0 3px rgba(22,162,110,.17), 0 6px 17px rgba(30,78,137,.15); }
@@ -355,6 +357,10 @@
 .nodeNameField span { color: #8695a8; font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
 .nodeNameField input { width: 100%; height: 40px; padding: 0 11px; color: #25364b; border: 1px solid #cbd6e2; border-radius: 7px; background: #fff; font: inherit; font-size: 15px; font-weight: 650; }
 .nodeNameField input:focus { outline: 0; border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+.serviceTypeField { display: grid; gap: 5px; margin: 11px 0 10px; }
+.serviceTypeField span { color: var(--muted); font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; }
+.serviceTypeField select { width: 100%; min-width: 0; height: 36px; padding: 0 8px; color: var(--ink); border: 1px solid var(--control-line); border-radius: 7px; background: var(--surface-subtle); font: inherit; font-size: 13px; }
+.serviceTypeField select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .realWorldUse { margin: 0 0 16px; padding: 10px; border: 1px solid #dcebf9; border-radius: 8px; background: linear-gradient(135deg, #f8fbff, #f0f7ff); }
 .realWorldUse > span { display: block; margin-bottom: 4px; color: #4a719d; font-size: 11px; font-weight: 760; letter-spacing: .06em; text-transform: uppercase; }
 .realWorldUse p { margin: 0; color: #466078; font-size: 15px; line-height: 1.52; }
@@ -444,7 +450,8 @@
 .terraformActions .secondaryBtn { margin-top: 0; }
 
 @media (max-width: 1000px) {
-  .planningLayout { grid-template-columns: min(252px, 28vw) minmax(0, 1fr) minmax(175px, 22vw); }
+  .planningLayout { grid-template-columns: min(252px, 28vw) minmax(0, 1fr); }
+  .planningLayout:has(> .planningInspector) { grid-template-columns: min(252px, 28vw) minmax(0, 1fr) minmax(175px, 22vw); }
   .paletteResizeHandle { display: none; }
 }
 
@@ -457,7 +464,7 @@
   .workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(300px, 1fr) auto; flex-basis: auto; }
   .inspector { min-height: 125px; }
   .inspectorResizeHandle { display: none; }
-  .planningLayout { grid-template-columns: minmax(140px, 29vw) minmax(0, 1fr); grid-template-rows: minmax(410px, 1fr) auto; flex-basis: auto; }
+  .planningLayout, .planningLayout:has(> .planningInspector) { grid-template-columns: minmax(140px, 29vw) minmax(0, 1fr); grid-template-rows: minmax(410px, 1fr); flex-basis: auto; }
   .planningInspector { grid-column: 1 / -1; }
   .toolbarCard { position: relative; }
   .regionPicker { position: static; }
@@ -471,7 +478,7 @@
   .snapshotBar > select { flex: 1 1 170px; }
   .actionsGroup { width: 100%; }
   .workspaceHeading { align-items: flex-start; }
-  .planningLayout { grid-template-columns: minmax(0, 1fr); grid-template-rows: 240px minmax(375px, 1fr) auto; }
+  .planningLayout, .planningLayout:has(> .planningInspector) { grid-template-columns: minmax(0, 1fr); grid-template-rows: 240px minmax(375px, 1fr); }
   .actionSet { padding-left: 0; border-left: 0; }
 }
 

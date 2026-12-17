@@ -75,8 +75,10 @@ import {
   downloadPlanningSvgArtifact
 } from './planning/canvasExport.mjs';
 import {
+  changePlanningNodeService,
   DEFAULT_PLANNING_ZOOM,
   hasPlanningWork,
+  isSourceLinkedPlanningNode,
   MAX_PLANNING_EDGES,
   MAX_PLANNING_NODE_NAME_LENGTH,
   MAX_PLANNING_NODES,
@@ -85,7 +87,8 @@ import {
   MIN_PLANNING_ZOOM
 } from './planningDocument.mjs';
 import usePlanningDocument from './usePlanningDocument';
-import { findPlanningNodes, fitPlanningNodes, panToPlanningNode, panToRevealPlanningNode } from './planning/navigation.mjs';
+import { getArchitecturePickerRows } from './planning/architecturePicker.mjs';
+import { findPlanningNodes, findServicePlacement, fitPlanningNodes, panToPlanningNode, panToRevealPlanningNode } from './planning/navigation.mjs';
 import { buildPlanningTemplateGraph } from './planning/templates.mjs';
 import {
   convertLiveTopologyToPlan,
@@ -221,13 +224,17 @@ function getPlanningNodeVisualStyle(node) {
   const widthRatio = (node.width || DEFAULT_PLANNING_NODE_WIDTH) / DEFAULT_PLANNING_NODE_WIDTH;
   const heightRatio = (node.height || DEFAULT_PLANNING_NODE_HEIGHT) / DEFAULT_PLANNING_NODE_HEIGHT;
   const scale = Math.min(2.2, Math.max(0.85, Math.sqrt(widthRatio * heightRatio)));
+  const fontSize = Math.round(14 * scale * 10) / 10;
+  const padding = Math.round(9 * Math.min(scale, 1.55));
+  const contentHeight = (node.height || DEFAULT_PLANNING_NODE_HEIGHT) - 2 * padding - 3;
   return {
     '--node-icon-size': `${Math.round(42 * scale)}px`,
     '--node-icon-image-size': `${Math.round(32 * scale)}px`,
     '--node-icon-radius': `${Math.round(8 * scale)}px`,
-    '--node-label-size': `${Math.round(15 * scale * 10) / 10}px`,
-    '--node-content-gap': `${Math.round(9 * scale)}px`,
-    '--node-content-padding': `${Math.round(10 * Math.min(scale, 1.55))}px`
+    '--node-label-size': `${fontSize}px`,
+    '--node-label-lines': Math.max(1, Math.floor(contentHeight / (fontSize * 1.3))),
+    '--node-content-gap': `${Math.round(7 * scale)}px`,
+    '--node-content-padding': `${padding}px`
   };
 }
 
@@ -648,6 +655,7 @@ function PlanningWorkspace({ planning }) {
   const displayPan = panPreview || canvasPan;
   const selectedNode = nodes.find((node) => node.id === selectedId);
   const selectedNodeService = selectedNode ? PLANNING_SERVICES.find((service) => service.key === selectedNode.serviceKey) : null;
+  const selectedNodeIsSourceLinked = selectedNode && isSourceLinkedPlanningNode(selectedNode);
   const selectedServiceDetails = selectedNode ? PLANNING_SERVICE_DETAILS[selectedNode.serviceKey] : null;
   const selectedConnections = selectedNode
     ? edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id)
@@ -896,15 +904,26 @@ function PlanningWorkspace({ planning }) {
     return () => window.removeEventListener('keydown', handleShortcut);
   }, [templatesOpen, terraformReview, zoomPlanningCanvas]);
 
+  const automaticPosition = (source) => {
+    const canvas = canvasRef.current;
+    const viewport = canvas.getBoundingClientRect();
+    const overview = canvas.querySelector(`.${styles.planOverview}`)?.getBoundingClientRect();
+    const { x, y, pan } = findServicePlacement(nodes, viewport, canvasZoom, canvasPan, source, overview);
+    if (pan.x !== canvasPan.x || pan.y !== canvasPan.y) setCanvasPan(pan);
+    return { x, y };
+  };
+
   const placeService = (service, dropPoint) => {
     if (serviceLimitReached) return;
-    const point = dropPoint ?? { x: 120 + (nodes.length % 3) * 210, y: 120 + (nodes.length % 4) * 110 };
+    const point = dropPoint ? {
+      x: Math.max(18, Math.min(PLANNING_CANVAS_SIZE - DEFAULT_PLANNING_NODE_WIDTH - 18, dropPoint.x)),
+      y: Math.max(18, Math.min(PLANNING_CANVAS_SIZE - DEFAULT_PLANNING_NODE_HEIGHT - 18, dropPoint.y))
+    } : automaticPosition();
     const id = `${service.key}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const node = {
       id,
       serviceKey: service.key,
-      x: Math.max(18, Math.min(PLANNING_CANVAS_SIZE - DEFAULT_PLANNING_NODE_WIDTH - 18, point.x)),
-      y: Math.max(18, Math.min(PLANNING_CANVAS_SIZE - DEFAULT_PLANNING_NODE_HEIGHT - 18, point.y)),
+      ...point,
       width: DEFAULT_PLANNING_NODE_WIDTH,
       height: DEFAULT_PLANNING_NODE_HEIGHT,
       name: service.name
@@ -915,12 +934,10 @@ function PlanningWorkspace({ planning }) {
   };
 
   const serviceNameInputRef = useRef(null);
+  const serviceTypeSelectRef = useRef(null);
   const duplicateSelectedService = () => {
     if (!selectedNode || serviceLimitReached) return;
-    const { serviceKey, width, height, x, y, name } = selectedNode;
-    const offset = (position, size) => position + size + 28 <= PLANNING_CANVAS_SIZE
-      ? position + 28
-      : Math.max(0, position - 28);
+    const { serviceKey, width, height, name } = selectedNode;
     const suffix = ' (copy)';
     const copy = {
       id: `${serviceKey}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -928,8 +945,7 @@ function PlanningWorkspace({ planning }) {
       serviceKey,
       width,
       height,
-      x: offset(x, width),
-      y: offset(y, height)
+      ...automaticPosition(selectedNode)
     };
     pendingRevealIdRef.current = copy.id;
     setNodes(current => current.length < MAX_PLANNING_NODES ? [...current, copy] : current);
@@ -1240,6 +1256,12 @@ function PlanningWorkspace({ planning }) {
     setNodes((current) => current.map((node) => node.id === id ? { ...node, name } : node), options);
   };
 
+  const changeSelectedNodeService = (serviceKey) => {
+    const changeService = (node) => changePlanningNodeService(node, serviceKey, planningServiceByKey);
+    if (changeService(selectedNode) === selectedNode) return;
+    setNodes((current) => current.map((node) => node.id === selectedId ? changeService(node) : node));
+  };
+
   const removeNode = useCallback((nodeId) => {
     setNodes((current) => current.filter((node) => node.id !== nodeId));
     setEdges((current) => current.filter((edge) => edge.source !== nodeId && edge.target !== nodeId));
@@ -1273,7 +1295,7 @@ function PlanningWorkspace({ planning }) {
       }
       const isEditing = target instanceof HTMLElement
         && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
-      if (isEditing) return;
+      if (isEditing && !(target === serviceTypeSelectRef.current && isUndoRedoShortcut)) return;
 
       const modifier = event.ctrlKey || event.metaKey;
       if (modifier && event.key.toLowerCase() === 'z') {
@@ -1357,28 +1379,31 @@ function PlanningWorkspace({ planning }) {
           >
             <div className={styles.documentMenuHeader} role="presentation"><span>Saved architectures</span><small>{libraryOptions.length}</small></div>
             <div className={styles.documentMenuList} role="group" aria-label="Architecture choices">
-              {libraryOptions.map((summary) => {
-                const isCurrent = summary.id === planningDocument.id;
-                const serviceCount = summary.nodeCount ?? 0;
-                const connectionCount = summary.edgeCount ?? 0;
+              {getArchitecturePickerRows(libraryOptions).map(({ id, name, serviceCount, connectionCount, editedAtLabel, idLabel }) => {
+                const isCurrent = id === planningDocument.id;
+                const services = `${serviceCount} service${serviceCount === 1 ? '' : 's'}`;
+                const connections = `${connectionCount} connection${connectionCount === 1 ? '' : 's'}`;
+                const cues = [editedAtLabel && `Edited ${editedAtLabel}`, idLabel && `ID ${idLabel}`].filter(Boolean);
+                const accessibleName = [name, services, connections, ...cues, isCurrent && 'current architecture'].filter(Boolean).join(', ');
                 return <button
-                  key={summary.id}
+                  key={id}
                   type="button"
                   role="menuitemradio"
                   aria-checked={isCurrent}
-                  aria-label={`${summary.name}, ${serviceCount} services, ${connectionCount} connections${isCurrent ? ', current architecture' : ''}`}
+                  aria-label={accessibleName}
                   className={`${styles.documentMenuOption} ${isCurrent ? styles.documentMenuOptionCurrent : ''}`}
-                  title={summary.name}
+                  title={name}
                   onClick={() => {
-                    openArchitecture(summary.id);
+                    openArchitecture(id);
                     setDocumentMenuOpen(false);
                     documentPickerTriggerRef.current?.focus();
                   }}
                 >
                   <span className={styles.documentMenuOptionGlyph}><Icon name="layers" size={16} /></span>
                   <span className={styles.documentMenuOptionText}>
-                    <strong>{summary.name}</strong>
-                    <small>{serviceCount} service{serviceCount === 1 ? '' : 's'} <i>·</i> {connectionCount} connection{connectionCount === 1 ? '' : 's'}</small>
+                    <strong>{name}</strong>
+                    <small>{services} <i>·</i> {connections}</small>
+                    {cues.length > 0 ? <small className={styles.documentMenuOptionCue}>{cues.join(' · ')}</small> : null}
                   </span>
                   <span className={styles.documentMenuOptionCheck} aria-hidden="true">{isCurrent ? <Icon name="check" size={15} /> : null}</span>
                 </button>;
@@ -1549,7 +1574,7 @@ function PlanningWorkspace({ planning }) {
             }}
             onKeyDown={(event) => handleNodeKeyDown(event, node)}
           >
-            <PlanningServiceIcon service={PLANNING_SERVICES.find((service) => service.key === node.serviceKey)} /><span>{node.name}</span>
+            <PlanningServiceIcon service={PLANNING_SERVICES.find((service) => service.key === node.serviceKey)} /><span className={styles.planningNodeLabel} title={node.name}>{node.name}</span>
             <span
               className={styles.nodeResizeHandle}
               role="button"
@@ -1580,10 +1605,20 @@ function PlanningWorkspace({ planning }) {
             zoom={canvasZoom} pan={displayPan} onPan={setCanvasPan} />}
         </div> : null}
       </section>
-      <aside ref={planningInspectorRef} className={styles.planningInspector} aria-label="Architecture details">
+      {nodes.length > 0 && <aside ref={planningInspectorRef} className={styles.planningInspector} aria-label="Architecture details">
         {selectedNode && selectedNodeService ? <>
-          <span className={styles.panelKicker}>{selectedNode.provenance ? 'Imported AWS resource' : 'AWS service details'}</span>
+          <span className={styles.panelKicker}>{selectedNodeIsSourceLinked ? 'Imported AWS resource' : 'AWS service details'}</span>
           <PlanningServiceIcon service={selectedNodeService} />
+          {!selectedNodeIsSourceLinked && <label className={styles.serviceTypeField}>
+            <span>Service type</span>
+            <select ref={serviceTypeSelectRef} value={selectedNode.serviceKey} onChange={(event) => changeSelectedNodeService(event.target.value)}>
+              {categories.slice(1).map((category) => <optgroup key={category} label={category}>
+                {PLANNING_SERVICES.filter((service) => service.category === category).map((service) => (
+                  <option key={service.key} value={service.key}>{service.name}</option>
+                ))}
+              </optgroup>)}
+            </select>
+          </label>}
           <PlanningServiceNameField key={selectedNode.id} node={selectedNode} inputRef={serviceNameInputRef} onEdit={renameNode} />
           <p>{selectedServiceDetails?.[0] || 'AWS managed service selected for this architecture.'}</p>
           <div className={styles.realWorldUse}><span>Common use</span><p>{selectedServiceDetails?.[1] || 'Use this service as part of your planned AWS workload.'}</p></div>
@@ -1610,7 +1645,7 @@ function PlanningWorkspace({ planning }) {
           </button>
           <button className={styles.dangerBtn} type="button" onClick={() => removeNode(selectedNode.id)}><Icon name="trash" size={14} /> Remove service</button>
         </> : <div className={styles.plannerInspectorEmpty}><span><Icon name="grid" size={20} /></span><h2>Architecture details</h2><p>Select a service to edit its name and connections.</p></div>}
-      </aside>
+      </aside>}
     </div>
   </>;
 }

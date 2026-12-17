@@ -329,8 +329,10 @@ function restoreLegacyEdgeIds(existingEdges, incomingEdges) {
   });
 }
 
-function overlapsAny(node, existingNodes) {
-  const gap = 24;
+export const PLANNING_NODE_GAP = 24;
+
+export function overlapsAny(node, existingNodes) {
+  const gap = PLANNING_NODE_GAP;
   return existingNodes.some((existing) =>
     node.x < existing.x + (existing.width || DEFAULT_NODE_WIDTH) + gap
     && node.x + (node.width || DEFAULT_NODE_WIDTH) + gap > existing.x
