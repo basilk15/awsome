@@ -438,7 +438,10 @@
 
 .terraformReview.importDialog { width: min(590px, calc(100% - 44px)); }
 .terraformReview h2 { margin-top: 0; }
-.terraformChanges { max-height: min(40vh, 26rem); margin: 14px 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-subtle); }
+.terraformFilter { margin-top: 12px; }
+.terraformFilterStatus { color: var(--muted); font-size: 13px; }
+.terraformFilterStatus:not(:empty) { margin-top: 6px; }
+.terraformChanges { max-height: min(40vh, 26rem); margin: 10px 0 14px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-subtle); }
 .terraformChanges:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .terraformChangeGroup { padding: 9px 12px; }
 .terraformChangeGroup + .terraformChangeGroup { border-top: 1px solid var(--line); }

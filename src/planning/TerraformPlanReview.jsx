@@ -8,10 +8,19 @@ export default function TerraformPlanReview({ review, onFinish, onClose }) {
   const dialogRef = useRef(null);
   const headingRef = useRef(null);
   const titleId = useId();
+  const [addressFilter, setAddressFilter] = useState('');
   const [importError, setImportError] = useState('');
   const { name, changes, nodes, edges, incomplete, skippedResources, architectureIssue } = review;
   const hasGraph = nodes.length > 0;
-  const hasChanges = Object.values(changes).some(addresses => addresses.length > 0);
+  const totalCount = Object.values(changes).reduce((count, addresses) => count + addresses.length, 0);
+  const query = addressFilter.trim() ? addressFilter.toLowerCase() : '';
+  const visibleGroups = Object.entries(ACTION_LABELS).map(([action, label]) => {
+    const addresses = query
+      ? changes[action].filter(address => address.toLowerCase().includes(query))
+      : changes[action];
+    return { action, label, addresses };
+  }).filter(({ addresses }) => !query || addresses.length > 0);
+  const matchCount = visibleGroups.reduce((count, { addresses }) => count + addresses.length, 0);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -45,14 +54,25 @@ export default function TerraformPlanReview({ review, onFinish, onClose }) {
     <p className={styles.importDestination}><strong>{name}</strong></p>
     <p>Planned changes to managed AWS resources</p>
     {incomplete ? <p>Terraform marked this plan incomplete.</p> : null}
-    {hasChanges ? <div className={styles.terraformChanges} role="region" aria-label="Planned resource changes" tabIndex={0}>
-      {Object.entries(ACTION_LABELS).map(([action, label]) => <div key={action} className={styles.terraformChangeGroup}>
-        <h3>{label} <span>{changes[action].length}</span></h3>
-        {changes[action].length ? <ul>
-          {changes[action].map((address, index) => <li key={index}><code>{address}</code></li>)}
-        </ul> : null}
-      </div>)}
-    </div> : <p className={styles.terraformImportNote}>No managed AWS deletions, replacements, updates, or creations.</p>}
+    {totalCount ? <>
+      <label className={`${styles.changeSearch} ${styles.terraformFilter}`}>
+        Filter by resource address
+        <input type="text" value={addressFilter} onChange={(event) => setAddressFilter(event.target.value)}
+          autoComplete="off" autoCapitalize="none" spellCheck={false} />
+      </label>
+      <div className={styles.terraformFilterStatus} role="status">
+        {query ? `${matchCount} of ${totalCount} changes match.` : null}
+        {query && !matchCount ? ' Try a different address fragment or clear the filter.' : null}
+      </div>
+      {matchCount ? <div className={styles.terraformChanges} role="region" aria-label="Planned resource changes" tabIndex={0}>
+        {visibleGroups.map(({ action, label, addresses }) => <div key={action} className={styles.terraformChangeGroup}>
+          <h3>{label} <span>{addresses.length}</span></h3>
+          {addresses.length ? <ul>
+            {addresses.map((address, index) => <li key={index}><code>{address}</code></li>)}
+          </ul> : null}
+        </div>)}
+      </div> : null}
+    </> : <p className={styles.terraformImportNote}>No managed AWS deletions, replacements, updates, or creations.</p>}
     <p className={styles.terraformImportNote}>{architectureIssue || (hasGraph
       ? `Import ${nodes.length} ${nodes.length === 1 ? 'service' : 'services'} and ${edges.length} ${edges.length === 1 ? 'connection' : 'connections'} as a new architecture.`
       : 'The proposed architecture has no supported AWS services to import.')}</p>
