@@ -93,7 +93,28 @@ function matchUniqueCandidates(imported, candidatesFor, matchedNodes, matchedRow
   }
 }
 
-export function reviewPlan(rows, plan, profile, regions) {
+function classifyUnmatchedImports(nodes, { coverage = [], warnings = [] }) {
+  if (!coverage.length) {
+    return warnings.length ? { unseen: [], unverified: nodes } : { unseen: nodes, unverified: [] };
+  }
+
+  const coverageByRegion = new Map(coverage.map(entry => [entry.region, entry]));
+  const unseen = [];
+  const unverified = [];
+  for (const node of nodes) {
+    const regionCoverage = coverageByRegion.get(node.region);
+    const unavailable = regionCoverage?.unavailableTypes ?? [];
+    if (!regionCoverage || regionCoverage.failed || unavailable.includes('*')
+      || unavailable.includes(node.liveResourceType) || (unavailable.length > 0 && !node.liveResourceType)) {
+      unverified.push(node);
+    } else {
+      unseen.push(node);
+    }
+  }
+  return { unseen, unverified };
+}
+
+export function reviewPlan(rows, plan, profile, regions, graph = {}) {
   const live = new Set(rows.map(rowIdentity));
   const imported = plan.nodes.filter(node => node.provenance === IMPORTED_FROM_LIVE
     && node.profile === profile && regions.includes(node.region));
@@ -129,7 +150,7 @@ export function reviewPlan(rows, plan, profile, regions) {
 
   return {
     unplanned: rows.filter(row => !matchedRows.has(row)),
-    unseen: imported.filter(node => !matchedNodes.has(node)),
+    ...classifyUnmatchedImports(imported.filter(node => !matchedNodes.has(node)), graph),
     local: plan.nodes.filter(node => !node.provenance)
   };
 }

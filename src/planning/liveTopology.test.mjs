@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { filterLiveTopologyGraph } from '../liveTopologyFilter.mjs';
 import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from '../planningDocument.mjs';
 import {
   convertLiveTopologyToPlan,
@@ -431,4 +432,45 @@ test('appending preserves distinct edges when a legacy prefix matches both', () 
   assert.deepEqual(new Set(mergePlanningGraphs(legacy, incoming).edges.map((edge) => edge.sourceEdgeId)), new Set([
     legacy.edges[0].sourceEdgeId, graph.edges[0].data.id, otherEdge.data.id
   ]));
+});
+
+test('planning from combined filters imports supported matches across inventory pages', () => {
+  const instanceIds = Array.from({ length: 51 }, (_, index) => `eu-west-1::ec2-i-web-${index + 1}`);
+  const subnetId = 'eu-west-1::subnet-subnet-web';
+  const unsupportedId = 'eu-west-1::s3-bucket-web';
+  const hiddenIds = ['eu-west-1::vpc-vpc-web', 'us-east-1::ec2-i-web-1', 'eu-west-1::ec2-i-worker'];
+  const graph = {
+    nodes: [...instanceIds, subnetId, unsupportedId, ...hiddenIds].map((id) => ({ data: { id } })),
+    edges: [instanceIds.at(-1), unsupportedId, ...hiddenIds].map((target, index) => ({
+      data: { id: `edge-${index}`, source: subnetId, target, label: 'hosts' }
+    }))
+  };
+  const matching = filterLiveTopologyGraph(graph, {
+    query: 'WEB', selectedTypes: ['ec2', 'subnet', 's3'], selectedRegions: ['eu-west-1']
+  });
+  const fullPlan = convertLiveTopologyToPlan(graph, context);
+  const filteredPlan = convertLiveTopologyToPlan(matching, context);
+
+  assert.equal(matching.nodes.length, 53);
+  assert.equal(matching.edges.length, 2);
+  assert.deepEqual(new Set(filteredPlan.nodes.map((node) => node.liveNodeId)), new Set([...instanceIds, subnetId]));
+  assert.deepEqual(filteredPlan.edges.map((edge) => [edge.source, edge.target]), [
+    [`live:${subnetId}`, `live:${instanceIds.at(-1)}`]
+  ]);
+  assert.ok(filteredPlan.nodes.every((node) =>
+    node.provenance === IMPORTED_FROM_LIVE && node.profile === 'production' && node.region === 'eu-west-1'));
+  assert.equal(fullPlan.nodes.length, 55);
+  assert.equal(fullPlan.edges.length, 4);
+  assert.deepEqual(mergePlanningGraphs(fullPlan, filteredPlan), fullPlan);
+});
+
+test('a filter matching only unsupported resources produces no planning nodes or edges', () => {
+  const graph = {
+    nodes: [...liveGraph.nodes, { data: { id: 's3-bucket-example', type: 's3' } }],
+    edges: liveGraph.edges
+  };
+  const matching = filterLiveTopologyGraph(graph, { query: 'bucket-example' });
+  assert.equal(matching.nodes.length, 1);
+  assert.deepEqual(convertLiveTopologyToPlan(matching, context), { nodes: [], edges: [] });
+  assert.equal(convertLiveTopologyToPlan(graph, context).nodes.length, 5);
 });

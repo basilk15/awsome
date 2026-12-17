@@ -29,8 +29,8 @@ If an inventory call fails, awsome keeps resources from successful calls and pag
 Choose **Analyze** from a live or offline scan to work with its full inventory.
 
 - **Trace a path** finds a shortest chain of recorded relationships between two resources. Enable **Follow edge direction only** to constrain the search. **Open path in planner** imports the resources and edges along that chain.
-- **Simulate removal** shows which resources lose their connection to a chosen anchor when one resource is omitted. It considers alternate connections in either direction and excludes resources already disconnected from the anchor. The result describes configuration relationships and does not predict traffic or outages.
-- **Review plan coverage** compares the open architecture with the scan using imported resource identities, profile, and region. It lists scanned resources outside the plan, imported resources unseen in this scan, and manually designed services.
+- **Simulate removal** shows which resources lose their connection to a chosen anchor when one resource is omitted. It considers alternate connections in either direction and excludes resources already disconnected from the anchor. The result describes configuration relationships and does not predict traffic or outages. **Download simulation** saves a UTF-8 text report with the scan details, selected resources, counts, and full list of newly disconnected resources, including empty results.
+- **Review plan coverage** compares the open architecture with the scan using imported resource identities, profile, and region. It lists scanned resources outside the plan, imported resources unseen in this scan, and manually designed services. **Could not verify** lists unmatched imports whose region or resource type lacks inventory coverage. Older scans with warnings and no coverage details list all unmatched imports in scope here. Resources found in the scan still count as linked.
 
 ### Saved scans
 
@@ -51,6 +51,8 @@ Planning documents autosave on this device and restore when the app starts. They
 To review topology changes, use **File → Duplicate architecture**, edit the copy, then choose **File → Compare architecture** and select the saved original. The comparison matches services and connections by ID and ignores layout edits.
 
 To make a plan from a live or saved scan, select **Plan from full scan**. This includes importable resources hidden by filters. When an existing architecture is open, **Create new architecture** keeps it in the library and creates a separate plan from the scan. You can also add to the current architecture, replace its canvas, or cancel. Adding to an existing plan skips resources and connections already imported from the same source. Imported nodes retain their source resource, profile, region, and provenance; editing the plan leaves the saved scan intact.
+
+To plan from your search, resource-type, or region filters, select **Plan from filtered results** next to **Export filtered CSV** in Canvas or Inventory. This includes supported matches across all Inventory pages and connections whose two endpoints are imported. The same architecture choices apply.
 
 Invalid or unsupported JSON imports are rejected with an explanation. Importing a document whose ID already exists asks before replacing it. Deleting a saved architecture requires confirmation.
 

@@ -1103,6 +1103,7 @@
   position: absolute;
   inset: 0;
   overflow: auto;
+  scroll-padding-block: 6px;
   padding: clamp(16px, 3vw, 36px);
   background: var(--panel);
   color: var(--ink);
@@ -1123,8 +1124,9 @@
 }
 .analysis nav button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent-ink); background: var(--accent-soft); }
 .analysisPickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 14px; margin-bottom: 14px; }
-.analysisField { display: grid; gap: 5px; font-weight: 600; }
-.analysisField select { width: 100%; padding: 8px; color: var(--ink); background: var(--canvas-surface); border: 1px solid var(--control-line); border-radius: 6px; font: inherit; }
+.analysisField { display: grid; min-width: 0; gap: 5px; font-weight: 600; }
+.analysisFilter { max-width: 360px; margin-bottom: 14px; }
+.analysisField :is(input, select) { width: 100%; min-width: 0; padding: 8px; scroll-margin-block: 4px; color: var(--ink); background: var(--canvas-surface); border: 1px solid var(--muted); border-radius: 6px; font: inherit; }
 .analysis h3 { margin: 20px 0 8px; }
 .pathSteps, .analysisGroup ul { padding-inline-start: 26px; }
 .pathSteps li, .analysisGroup li { padding: 5px 0; overflow-wrap: anywhere; }
@@ -1136,6 +1138,16 @@
 .pathSteps li { position: relative; padding: 4px 12px 12px 20px; border-inline-start: 2px solid var(--line); }
 .pathSteps li::before { content: ''; position: absolute; left: -6px; top: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .pathSteps li:last-child { border-color: transparent; }
+.pathSteps summary { cursor: pointer; scroll-margin-block: 6px; }
+.pathStepDetails {
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--canvas-surface);
+}
+.pathSteps .pathStepDetails > div { border-color: var(--line); }
+.pathSteps .pathStepDetails > div:last-child { padding-bottom: 0; border-bottom: 0; }
 .liveResultControls [hidden], .inspectorShell[hidden] { display: none; }
 .analysisGroup { margin: 8px 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 6px; }
 .analysisGroup summary { cursor: pointer; }

@@ -1,5 +1,6 @@
 import PlanOverview from './PlanOverview.jsx';
 import TopologyAnalysis from './TopologyAnalysis.jsx';
+import CapturedResourceProperties from './CapturedResourceProperties.jsx';
 import ResourceInventory from './ResourceInventory.jsx';
 import TerraformPlanReview from './planning/TerraformPlanReview.jsx';
 import { inventoryResourceId, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
@@ -362,11 +363,6 @@ function ConnectedResources({ graph, rows, selectedId, onSelect }) {
   </section>;
 }
 
-function formatDetailValue(value) {
-  if (Array.isArray(value)) return value.join(', ');
-  if (value && typeof value === 'object') return JSON.stringify(value);
-  return String(value);
-}
 
 function Icon({ name, size = 16 }) {
   const paths = {
@@ -1687,6 +1683,7 @@ export default function App() {
   const [liveSearch, setLiveSearch] = useState('');
   const [selectedLiveTypes, setSelectedLiveTypes] = useState([]);
   const [selectedLiveRegions, setSelectedLiveRegions] = useState([]);
+  const [unsupportedFilteredGraph, setUnsupportedFilteredGraph] = useState(null);
   const [liveView, setLiveView] = useState('canvas');
   const [retentionCount, setRetentionCount] = useState(20);
   const [snapshotAction, setSnapshotAction] = useState(null);
@@ -1940,6 +1937,7 @@ export default function App() {
       cy.batch(() => candidateEdges.forEach((edge) => {
         const source = edge.sourceEndpoint();
         const target = edge.targetEndpoint();
+        if (!source || !target) return;
         const distance = Math.hypot(target.x - source.x, target.y - source.y);
         const caption = edge.data('displayLabel');
         const width = labelContext?.measureText(caption).width ?? caption.length * 7;
@@ -2155,6 +2153,7 @@ export default function App() {
     setLiveSearch('');
     setSelectedLiveTypes([]);
     setSelectedLiveRegions([]);
+    setUnsupportedFilteredGraph(null);
     const nodes = Array.isArray(graph?.nodes) ? graph.nodes.length : 0;
     const edges = Array.isArray(graph?.edges) ? graph.edges.length : 0;
     const counts = (Array.isArray(graph?.nodes) ? graph.nodes : []).reduce((result, node) => {
@@ -2367,27 +2366,30 @@ export default function App() {
     switchMode('planning');
   }, [planning, switchMode]);
 
-  const openTopologyInPlanning = useCallback((graph = topologyGraph) => {
+  const openTopologyInPlanning = useCallback((scope, pathGraph) => {
+    const graph = scope === 'full' ? topologyGraph : scope === 'filtered' ? filteredTopologyGraph : pathGraph;
     if (!graph?.nodes.length || !topologyContext) return;
     const importedPlan = convertLiveTopologyToPlan(graph, topologyContext);
     if (!importedPlan.nodes.length) {
-      setError('This scan has no resources that can be imported into the planner.');
+      if (scope === 'filtered') setUnsupportedFilteredGraph(graph);
+      else setError('This scan has no resources that can be imported into the planner.');
       return;
     }
+    setUnsupportedFilteredGraph(null);
     const current = planning.planningDocument;
     const saved = planning.lastSavedAt || planning.librarySummaries.some((summary) => summary.id === current.id);
     if (saved || hasPlanningWork(current)) {
       setPendingPlanImport({
         graph: importedPlan,
-        name: `AWS topology · ${new Date(topologyContext.loadedAt).toLocaleString()} · ${topologyContext.profile} · ${topologyContext.region}`,
+        name: `${scope === 'filtered' ? 'Filtered AWS topology' : 'AWS topology'} · ${new Date(topologyContext.loadedAt).toLocaleString()} · ${topologyContext.profile} · ${topologyContext.region}`,
         destination: current.name,
-        hasLiveFilters: graph === topologyGraph && hasLiveFilters,
-        isPath: graph !== topologyGraph
+        scope,
+        warnAboutHiddenResources: scope === 'full' && hasLiveFilters
       });
       return;
     }
     applyLivePlan(importedPlan, true);
-  }, [planning, applyLivePlan, hasLiveFilters, topologyContext, topologyGraph]);
+  }, [planning, applyLivePlan, filteredTopologyGraph, hasLiveFilters, topologyContext, topologyGraph]);
 
   const finishPlanImport = useCallback((choice) => {
     if (!pendingPlanImport) return;
@@ -2493,13 +2495,13 @@ export default function App() {
       <header className={styles.topbar}>
         <div className={styles.brandLockup}><span className={styles.brandMark}><img src={logo} alt="" aria-hidden="true" draggable="false" /></span><div><span className={styles.brandName}>awsome</span><span className={styles.brandCaption}>AWS topology explorer</span></div></div>
         <nav className={styles.modeSwitch} aria-label="Workspace mode"><button type="button" className={mode === 'live' ? styles.modeActive : ''} aria-pressed={mode === 'live'} onClick={() => switchMode('live')}><Icon name="network" size={15} />Live topology</button><button type="button" className={mode === 'planning' ? styles.modeActive : ''} aria-pressed={mode === 'planning'} onClick={() => switchMode('planning')}><Icon name="grid" size={14} />Planner</button></nav>
-        <div className={styles.topbarMeta}><button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>{mode === 'live' ? <span className={`${styles.connectionState} ${hasDesktop ? styles.connectionReady : styles.connectionOffline}`}><i /> {hasDesktop ? 'Scanner ready' : 'Scanner unavailable'}</span> : null}</div>
+        <div className={styles.topbarMeta}><button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>{mode === 'live' && hasDesktop ? <span className={styles.connectionState}><i /> Scanner ready</span> : null}</div>
       </header>
       {mode === 'planning' ? <div className={styles.modeStage}><PlanningWorkspace planning={planning} /></div> : null}
       <div className={styles.modeStage} hidden={mode !== 'live'}>
       <div className={styles.workspaceHeading}>
         <div><h1>Live topology</h1><p>Explore resources and relationships across AWS regions.</p></div>
-        {topologyStats?.nodes > 0 ? <button className={styles.secondaryBtn} type="button" disabled={sourceBusy} onClick={() => openTopologyInPlanning()}><Icon name="grid" size={15} /> Plan from full scan</button> : null}
+        {topologyStats?.nodes > 0 ? <button className={styles.secondaryBtn} type="button" disabled={sourceBusy} onClick={() => openTopologyInPlanning('full')}><Icon name="grid" size={15} /> Plan from full scan</button> : null}
       </div>
       <div className={styles.sourcePanel} hidden={!hasDesktop}>
         <div className={styles.toolbarCard} role="group" aria-label="Scan source">
@@ -2542,6 +2544,9 @@ export default function App() {
         </details>
       </div>
       {error ? <div className={styles.errorBanner} role="alert"><Icon name="info" size={17} /><p>{error}</p></div> : null}
+      {!analysisActive && unsupportedFilteredGraph === filteredTopologyGraph ? (
+        <div className={styles.errorBanner} role="alert"><Icon name="info" size={17} /><p>None of the resources matching the current filters can be imported into the planner.</p></div>
+      ) : null}
       {snapshotStale && !loading && topologyContext ? <div className={styles.warningBanner} role="status"><Icon name="info" size={17} /><div><strong>Showing a previous snapshot</strong><p>The latest load failed. This graph still shows {topologyContext.profile} in {topologyContext.region} from {new Date(topologyContext.loadedAt).toLocaleString()}.</p></div></div> : null}
       {topologyWarnings.length ? <section className={styles.warningBanner} role="status" aria-live="polite" aria-label="Incomplete AWS inventory warnings"><Icon name="info" size={17} /><div><strong>{snapshotStale ? 'Previous snapshot had incomplete inventory' : 'Topology loaded with incomplete inventory'}</strong><p>Some AWS resources could not be read. The displayed topology includes all successfully discovered resources.</p><ul>{topologyWarnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></div></section> : null}
       {!analysisActive && topologyRegions.length > 1 ? <div className={styles.regionFilterBar} role="group" aria-label="Filter topology by region"><span>Regions</span><button type="button" aria-pressed={!selectedLiveRegions.length} className={!selectedLiveRegions.length ? styles.regionFilterActive : ''} onClick={() => setSelectedLiveRegions([])}>All</button>{topologyRegions.map((name) => <button key={name} type="button" aria-pressed={selectedLiveRegions.length === 1 && selectedLiveRegions[0] === name} className={selectedLiveRegions.length === 1 && selectedLiveRegions[0] === name ? styles.regionFilterActive : ''} onClick={() => setSelectedLiveRegions([name])}>{name} · {topologyGraph.nodes.filter((node) => liveNodeRegion(node.data) === name).length}</button>)}</div> : null}
@@ -2564,6 +2569,12 @@ export default function App() {
             disabled={loading || !filteredTopologyGraph.nodes.length} title="Export resources matching the current filters">
             <Icon name="download" size={15} /> {hasLiveFilters ? 'Export filtered CSV' : 'Export CSV'}
           </button>
+          {hasLiveFilters && !analysisActive ? (
+            <button className={styles.secondaryBtn} type="button"
+              disabled={sourceBusy || !filteredTopologyGraph.nodes.length} onClick={() => openTopologyInPlanning('filtered')}>
+              <Icon name="grid" size={15} /> Plan from filtered results
+            </button>
+          ) : null}
         </div> : null}
       </div>
       <div className={styles.status} role="status">
@@ -2611,7 +2622,7 @@ export default function App() {
               setComparison(null);
               if (comparison.manual && !compareButtonRef.current?.disabled) compareButtonRef.current?.focus();
             }}
-          /> : selectedNode ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: selectedService.fallbackColor }} />{selectedService.heading}</div><button className={styles.closeButton} type="button" onClick={() => setSelectedNode(null)} aria-label="Close resource details"><Icon name="close" size={15} /></button></div><h2>{selectedNode.label || selectedNode.resourceId}</h2>{selectedNodeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div><div><dt>Resource type</dt><dd>{selectedService.heading}</dd></div>{Object.entries(selectedNode.details || {}).filter(([, value]) => value !== null && value !== undefined && value !== '').map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{formatDetailValue(value)}</dd></div>)}<div><dt>Region</dt><dd>{selectedNode.region || topologyContext?.region || 'unknown'}</dd></div><div><dt>Profile</dt><dd>{topologyContext?.profile || 'unknown'}</dd></div></dl><ConnectedResources key={selectedNode.id} graph={filteredTopologyGraph} rows={inventoryRows} selectedId={selectedNode.id} onSelect={inspectInventoryResource} /></> : selectedEdge ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: '#4f83cc' }} />Relationship</div><button className={styles.closeButton} type="button" onClick={() => setSelectedEdge(null)} aria-label="Close relationship details"><Icon name="close" size={15} /></button></div><h2>{selectedEdge.label}</h2>{selectedEdgeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>From</dt><dd>{selectedEdge.source}</dd></div><div><dt>To</dt><dd>{selectedEdge.target}</dd></div></dl></> : <div className={styles.inspectorEmpty}><span><Icon name="info" size={20} /></span><h2>Topology details</h2><p>Select a node or connection to inspect its full details.</p></div>}
+          /> : selectedNode ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: selectedService.fallbackColor }} />{selectedService.heading}</div><button className={styles.closeButton} type="button" onClick={() => setSelectedNode(null)} aria-label="Close resource details"><Icon name="close" size={15} /></button></div><h2>{selectedNode.label || selectedNode.resourceId}</h2>{selectedNodeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div><div><dt>Resource type</dt><dd>{selectedService.heading}</dd></div><CapturedResourceProperties details={selectedNode.details} /><div><dt>Region</dt><dd>{selectedNode.region || topologyContext?.region || 'unknown'}</dd></div><div><dt>Profile</dt><dd>{topologyContext?.profile || 'unknown'}</dd></div></dl><ConnectedResources key={selectedNode.id} graph={filteredTopologyGraph} rows={inventoryRows} selectedId={selectedNode.id} onSelect={inspectInventoryResource} /></> : selectedEdge ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: '#4f83cc' }} />Relationship</div><button className={styles.closeButton} type="button" onClick={() => setSelectedEdge(null)} aria-label="Close relationship details"><Icon name="close" size={15} /></button></div><h2>{selectedEdge.label}</h2>{selectedEdgeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>From</dt><dd>{selectedEdge.source}</dd></div><div><dt>To</dt><dd>{selectedEdge.target}</dd></div></dl></> : <div className={styles.inspectorEmpty}><span><Icon name="info" size={20} /></span><h2>Topology details</h2><p>Select a node or connection to inspect its full details.</p></div>}
         </aside>
         </div>
       </div>
@@ -2624,8 +2635,16 @@ export default function App() {
           onCancel={(event) => { event.preventDefault(); finishPlanImport('cancel'); }}
         >
           <span className={styles.dialogIcon}><Icon name="layers" size={20} /></span>
-          <h2 id="import-plan-title">{pendingPlanImport.isPath ? 'Plan from traced path' : 'Plan from full scan'}</h2>
-          <p>{pendingPlanImport.hasLiveFilters ? 'All importable resources from the scan are included, even those hidden by filters.' : 'Choose where to add these resources.'}</p>
+          <h2 id="import-plan-title">{{
+            full: 'Plan from full scan',
+            filtered: 'Plan from filtered results',
+            path: 'Plan from traced path'
+          }[pendingPlanImport.scope]}</h2>
+          <p>{pendingPlanImport.scope === 'filtered'
+            ? 'This imports supported resources that match the current filters. A connection is omitted if either endpoint is filtered out or unsupported by the planner.'
+            : pendingPlanImport.warnAboutHiddenResources
+              ? 'All importable resources from the scan are included, even those hidden by filters.'
+              : 'Choose where to add these resources.'}</p>
           <p className={styles.importDestination}>Current architecture <strong>{pendingPlanImport.destination}</strong></p>
           <div className={styles.importSummary}><span>{pendingPlanImport.graph.nodes.length} resource{pendingPlanImport.graph.nodes.length === 1 ? '' : 's'}</span><span>{pendingPlanImport.graph.edges.length} connection{pendingPlanImport.graph.edges.length === 1 ? '' : 's'}</span></div>
           <div className={styles.importChoices}>

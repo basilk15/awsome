@@ -28,7 +28,7 @@ test('plan coverage scopes imported identities and preserves manual services', (
   const local = { id: 'planned' };
   const rows = ['a', 'b'].map(graphId => ({ graphId, region: 'west' }));
   const nodes = [node, unseen, { ...node, region: 'east' }, { ...node, profile: 'dev' }, local];
-  assert.deepEqual(reviewPlan(rows, { nodes }, 'prod', ['west']), { unplanned: [rows[1]], unseen: [unseen], local: [local] });
+  assert.deepEqual(reviewPlan(rows, { nodes }, 'prod', ['west']), { unplanned: [rows[1]], unseen: [unseen], unverified: [], local: [local] });
 });
 
 test('plan coverage matches single-region and multi-region IDs without crossing regions', () => {
@@ -38,7 +38,7 @@ test('plan coverage matches single-region and multi-region IDs without crossing 
   const matching = { region, graphId: 'us-east-1::ec2:i-123' };
   const other = { region: otherRegion, graphId: 'us-west-2::ec2:i-123' };
   assert.deepEqual(reviewPlan([matching, other], { nodes: [node] }, 'prod', [region, otherRegion]), {
-    unplanned: [other], unseen: [], local: []
+    unplanned: [other], unseen: [], unverified: [], local: []
   });
 });
 
@@ -58,7 +58,7 @@ test('plan coverage retains full live identity after an imported plan round-trip
   const saved = deserializePlanningDocument(serializePlanningDocument({ ...createPlanningDocument(), ...converted }, catalog), catalog);
   const live = resourceInventoryRows(graph.nodes, context, {});
   assert.equal(saved.nodes[0].liveNodeId, scopedId);
-  assert.deepEqual(reviewPlan(live, saved, context.profile, context.regions), { unplanned: [], unseen: [], local: [] });
+  assert.deepEqual(reviewPlan(live, saved, context.profile, context.regions), { unplanned: [], unseen: [], unverified: [], local: [] });
 });
 
 test('plan coverage recovers a uniquely truncated legacy identity in either region format', () => {
@@ -68,7 +68,7 @@ test('plan coverage recovers a uniquely truncated legacy identity in either regi
     const previous = imported(previousId.slice(0, 320));
     const matching = row(currentId);
     assert.deepEqual(reviewPlan([matching, outOfRegion], { nodes: [previous] }, context.profile, [region, otherRegion]), {
-      unplanned: [outOfRegion], unseen: [], local: []
+      unplanned: [outOfRegion], unseen: [], unverified: [], local: []
     });
   }
 });
@@ -79,11 +79,11 @@ test('plan coverage leaves ambiguous legacy prefixes unmatched and prefers an ex
   const first = row(scopedId);
   const second = row(`${longLocalId}-another`);
   assert.deepEqual(reviewPlan([first, second], { nodes: [previous] }, context.profile, context.regions), {
-    unplanned: [first, second], unseen: [previous], local: []
+    unplanned: [first, second], unseen: [previous], unverified: [], local: []
   });
   const exact = row(`${region}::${oldId}`);
   assert.deepEqual(reviewPlan([first, exact], { nodes: [previous] }, context.profile, context.regions), {
-    unplanned: [first], unseen: [], local: []
+    unplanned: [first], unseen: [], unverified: [], local: []
   });
 });
 
@@ -93,10 +93,10 @@ test('plan coverage checks the stored AWS resource ID before recovering a legacy
   const replacedArn = lambdaArn.slice(0, -28) + 'v'.repeat(28);
   const replaced = { ...row(longLocalId.replace(lambdaArn, replacedArn)), id: replacedArn };
   assert.deepEqual(reviewPlan([matching], { nodes: [previous] }, context.profile, context.regions), {
-    unplanned: [], unseen: [], local: []
+    unplanned: [], unseen: [], unverified: [], local: []
   });
   assert.deepEqual(reviewPlan([replaced], { nodes: [previous] }, context.profile, context.regions), {
-    unplanned: [replaced], unseen: [previous], local: []
+    unplanned: [replaced], unseen: [previous], unverified: [], local: []
   });
 });
 
@@ -108,7 +108,7 @@ test('plan coverage matches target registrations after their native enumeration 
   const ordinary = imported('ec2-i-02-1');
   const otherResource = row('ec2-i-02-0');
   assert.deepEqual(reviewPlan([original, otherPort, otherResource], { nodes: [previous, ordinary] }, context.profile, context.regions), {
-    unplanned: [otherPort, otherResource], unseen: [ordinary], local: []
+    unplanned: [otherPort, otherResource], unseen: [ordinary], unverified: [], local: []
   });
 });
 
@@ -119,14 +119,100 @@ test('plan coverage accounts for exact target registrations before matching uniq
   const exactRow = row(`${region}::${target}-0`);
   const reindexed = row(`${region}::${target}-1`);
   assert.deepEqual(reviewPlan([exactRow, reindexed], { nodes: [exact, previous] }, context.profile, context.regions), {
-    unplanned: [], unseen: [], local: []
+    unplanned: [], unseen: [], unverified: [], local: []
   });
   const otherPrevious = imported(`${target}-4`);
   assert.deepEqual(reviewPlan([exactRow, reindexed], { nodes: [exact, previous, otherPrevious] }, context.profile, context.regions), {
-    unplanned: [reindexed], unseen: [previous, otherPrevious], local: []
+    unplanned: [reindexed], unseen: [previous, otherPrevious], unverified: [], local: []
   });
   const secondReindexed = row(`${target}-2`);
   assert.deepEqual(reviewPlan([exactRow, reindexed, secondReindexed], { nodes: [exact, previous] }, context.profile, context.regions), {
-    unplanned: [reindexed, secondReindexed], unseen: [previous], local: []
+    unplanned: [reindexed, secondReindexed], unseen: [previous], unverified: [], local: []
+  });
+});
+
+function liveImport(liveNodeId, liveResourceType, region = 'us-east-1') {
+  return { provenance: 'imported-from-live', profile: 'prod', region, liveNodeId, liveResourceType };
+}
+
+test('partial coverage resolves reindexed targets and legacy IDs before reporting unknowns', () => {
+  const target = `target_ec2-${targetGroupArn}-i-02-443`;
+  const reindexed = liveImport(`${target}-3`, 'target_ec2', region);
+  const legacy = liveImport(scopedId.slice(0, 320), 'target_lambda', region);
+  const missing = liveImport(`${targetGroupArn}-missing`, 'target_ec2', region);
+  const graph = { coverage: [{ region, unavailableTypes: ['target_ec2', 'target_lambda'] }] };
+  const live = [row(`${target}-0`), row(scopedId)];
+  const plan = { nodes: [reindexed, legacy, missing] };
+
+  assert.deepEqual(reviewPlan(live, plan, context.profile, context.regions, graph), {
+    unplanned: [], unseen: [], unverified: [missing], local: []
+  });
+});
+
+test('partial inventory separates unavailable types from covered absences and keeps positive matches', () => {
+  const region = 'us-east-1';
+  const found = liveImport('subnet-found', 'subnet');
+  const subnet = liveImport('subnet-missing', 'subnet');
+  const vpc = liveImport('vpc-missing', 'vpc');
+  const legacy = liveImport('legacy');
+  const local = { id: 'local' };
+  const rows = [{ graphId: 'subnet-found', region }, { graphId: 'vpc-unplanned', region }];
+  const nodes = [found, subnet, vpc, legacy, local,
+    { ...subnet, profile: 'dev' }, { ...subnet, region: 'us-west-2' },
+    { ...subnet, provenance: 'imported-from-terraform' }];
+  const graph = {
+    coverage: [{ region, unavailableTypes: ['subnet'], incompleteEdges: true }],
+    warnings: ['Subnet inventory unavailable']
+  };
+
+  assert.deepEqual(reviewPlan(rows, { nodes }, 'prod', [region], graph), {
+    unplanned: [rows[1]], unseen: [vpc], unverified: [subnet, legacy], local: [local]
+  });
+});
+
+test('multi-region coverage requires a usable entry for each region', () => {
+  const failed = liveImport('vpc-same', 'vpc', 'us-west-1');
+  const wildcard = liveImport('vpc-same', 'vpc', 'us-west-2');
+  const omitted = liveImport('vpc-same', 'vpc', 'us-east-1');
+  const covered = liveImport('vpc-same', 'vpc', 'us-east-2');
+  const nodes = [failed, wildcard, omitted, covered];
+  const regions = nodes.map(node => node.region);
+  const healthy = { region: covered.region, unavailableTypes: [] };
+  const review = coverage => reviewPlan([], { nodes }, 'prod', regions, { coverage });
+
+  assert.deepEqual(review([
+    { region: failed.region, failed: true, unavailableTypes: [] },
+    { region: wildcard.region, unavailableTypes: ['*'] }, healthy
+  ]), { unplanned: [], unseen: [covered], unverified: [failed, wildcard, omitted], local: [] });
+  assert.deepEqual(review([healthy]), {
+    unplanned: [], unseen: [covered], unverified: [failed, wildcard, omitted], local: []
+  });
+});
+
+test('edge-only incompleteness leaves unmatched resources in the unseen group', () => {
+  const region = 'us-east-1';
+  const nodes = [liveImport('vpc-missing', 'vpc'), liveImport('legacy')];
+  const graph = {
+    warnings: ['Some routes were unavailable'],
+    coverage: [{ region, unavailableTypes: [], incompleteEdges: true }]
+  };
+
+  assert.deepEqual(reviewPlan([], { nodes }, 'prod', [region], graph), {
+    unplanned: [], unseen: nodes, unverified: [], local: []
+  });
+});
+
+test('legacy scan warnings make only unmatched imports unverified', () => {
+  const region = 'us-east-1';
+  const found = liveImport('vpc-found', 'vpc');
+  const missing = liveImport('subnet-missing', 'subnet');
+  const rows = [{ graphId: 'vpc-found', region }];
+  const plan = { nodes: [found, missing] };
+
+  assert.deepEqual(reviewPlan(rows, plan, 'prod', [region], { warnings: ['Inventory incomplete'] }), {
+    unplanned: [], unseen: [], unverified: [missing], local: []
+  });
+  assert.deepEqual(reviewPlan(rows, plan, 'prod', [region], { warnings: [], coverage: [] }), {
+    unplanned: [], unseen: [missing], unverified: [], local: []
   });
 });
