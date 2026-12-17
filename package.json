@@ -13,8 +13,8 @@
     "test": "node --test",
     "build:web": "vite build",
     "preview:web": "vite preview",
-    "build:native:dev": "CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=src-tauri/target cargo build --manifest-path native/Cargo.toml --locked",
-    "build:native": "CARGO_BUILD_JOBS=1 CARGO_TARGET_DIR=src-tauri/target cargo build --manifest-path native/Cargo.toml --release --locked",
+    "build:native:dev": "node electron/buildNative.cjs",
+    "build:native": "node electron/buildNative.cjs --release",
     "build": "npm run build:web && npm run build:native && umask 022 && electron-builder --linux deb"
   },
   "dependencies": {

@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, net, protocol, session } = require('electron');
 const { spawn } = require('node:child_process');
 const { ensurePrivateDirectory } = require('./privateDirectory.cjs');
+const { companionPath } = require('./companionPath.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -24,12 +25,6 @@ let companion;
 let nextId = 1;
 const pending = new Map();
 
-function companionPath() {
-  return app.isPackaged
-    ? path.join(process.resourcesPath, 'bin', 'awsome-native')
-    : path.join(__dirname, '..', 'src-tauri', 'target', 'debug', 'awsome-native');
-}
-
 function failCompanion(child, message) {
   if (companion !== child) return;
   companion = null;
@@ -45,7 +40,10 @@ function startCompanion() {
     failCompanion(companion, 'Native companion stopped');
   }
   ensurePrivateDirectory(dataDir);
-  const binary = companionPath();
+  const binary = companionPath({
+    platform: process.platform, appDir: path.join(__dirname, '..'),
+    packaged: app.isPackaged, resourcesPath: process.resourcesPath
+  });
   const child = spawn(binary, [dataDir, legacyData], { stdio: ['pipe', 'pipe', 'pipe'] });
   companion = child;
   let buffer = '';

@@ -4,7 +4,7 @@ const { once } = require('node:events');
 const { mkdtempSync, readFileSync, rmSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const test = require('node:test');
 const { runInNewContext } = require('node:vm');
 
@@ -23,8 +23,9 @@ function loadNativeInvoker(home, startWorker) {
   };
   const source = readFileSync(filename, 'utf8');
   return runInNewContext(`${source}\ninvokeNative`, {
+    __dirname: dirname(filename),
     console,
-    process: { resourcesPath: home, env: { XDG_DATA_HOME: home } },
+    process: { platform: process.platform, resourcesPath: home, env: { XDG_DATA_HOME: home } },
     require(id) {
       if (id === 'electron') return electron;
       if (id === 'node:child_process') return { spawn: startWorker };
@@ -65,6 +66,9 @@ test('rejects pending native calls when the companion closes its input and resta
 
   const first = assert.rejects(invoke('migration_status', {}), /Native companion unavailable/);
   await once(workers[0].stdout, 'data');
+  // Windows can still accept writes after the child closes fd 0. Close the
+  // parent stream as well so the next write reports a real stream error.
+  if (process.platform === 'win32') workers[0].stdin.destroy();
   const second = assert.rejects(invoke('list_snapshots', {}), /Native companion unavailable/);
   await Promise.all([first, second]);
 

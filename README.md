@@ -102,6 +102,8 @@ npm run start
 
 `npm run start` builds the Rust development companion, starts Vite on port `5173`, and opens the Electron app.
 
+On Windows, run these same commands in PowerShell. Install Rust using [rustup](https://rustup.rs/) and install the Microsoft C++ build tools (including the Windows SDK) when prompted. Restart the terminal after installation so that `cargo` is available on `PATH`. The first startup can take several minutes while Rust dependencies compile. AWS profiles are read from the Windows user's `.aws` directory.
+
 To build only the frontend, run `npm run build:web`. To create the production desktop package, run:
 
 ```bash
