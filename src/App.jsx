@@ -2600,7 +2600,7 @@ export default function App() {
               title={topologyGraph ? 'Drag empty canvas space to move around the topology' : undefined}
             />
             {analysisActive && topologyContext && <TopologyAnalysis key={topologyContext.loadedAt} graph={topologyGraph} context={topologyContext}
-              regions={topologyRegions} services={SERVICE_MAP} plan={planning.planningDocument} initialId={selectedNode?.id}
+              regions={topologyRegions} services={SERVICE_MAP} planningServices={planningServiceByKey} plan={planning.planningDocument} initialId={selectedNode?.id}
               onPlan={openTopologyInPlanning} planDisabled={sourceBusy} edgeLabel={toDisplayEdge} />}
             {inventoryActive && inventoryRows.length ? <ResourceInventory
               key={JSON.stringify([topologyContext?.loadedAt, liveSearch, selectedLiveTypes, selectedLiveRegions])}

@@ -154,3 +154,13 @@ export function reviewPlan(rows, plan, profile, regions, graph = {}) {
     local: plan.nodes.filter(node => !node.provenance)
   };
 }
+
+export function filterCoverageItems(items, query, resourceType) {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return items;
+  return items.filter(item => {
+    const fields = [item.name, item.resourceId || item.id, item.graphId, item.liveNodeId,
+      resourceType(item), item.region].filter(Boolean).join(' ').toLowerCase();
+    return terms.every(term => fields.includes(term));
+  });
+}

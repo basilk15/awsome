@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
+import { filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
 import { convertLiveTopologyToPlan } from './planning/liveTopology.mjs';
 import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from './planningDocument.mjs';
 import { resourceInventoryRows } from './resourceInventory.mjs';
@@ -215,4 +215,28 @@ test('legacy scan warnings make only unmatched imports unverified', () => {
   assert.deepEqual(reviewPlan(rows, plan, 'prod', [region], { warnings: [], coverage: [] }), {
     unplanned: [], unseen: [missing], unverified: [], local: []
   });
+});
+
+test('coverage search finds resources across all four groups without changing coverage totals', () => {
+  const rows = Array.from({ length: 30 }, (_, index) => ({
+    graphId: `us-east-1::ec2-i-${index}`, id: `i-${index}`, name: `Worker ${index}`, type: 'EC2 Instance', region: 'us-east-1'
+  }));
+  const unseen = { ...liveImport('vpc-vpc-1', 'vpc'), id: 'saved-vpc', name: 'Network', resourceId: 'vpc-1' };
+  const unverified = { ...liveImport('subnet-subnet-1', 'subnet'), id: 'saved-subnet', name: 'Private network' };
+  const local = { id: 'local', name: 'Cache', serviceKey: 'redis' };
+  const coverage = reviewPlan(rows, { nodes: [unseen, unverified, local] }, 'prod', ['us-east-1'], {
+    coverage: [{ region: 'us-east-1', unavailableTypes: ['subnet'] }]
+  });
+  const type = item => item.type || item.liveResourceType || (item.serviceKey === 'redis' ? 'Amazon ElastiCache' : '');
+  assert.deepEqual(filterCoverageItems(coverage.unplanned, '  EC2   worker 29  ', type), [rows[29]]);
+  assert.deepEqual(filterCoverageItems(coverage.unplanned, 'us-east-1::ec2-i-29', type), [rows[29]]);
+  assert.deepEqual(filterCoverageItems(coverage.unseen, 'vpc-1 east-1', type), [unseen]);
+  assert.deepEqual(filterCoverageItems(coverage.unverified, 'subnet-subnet-1', type), [unverified]);
+  assert.deepEqual(filterCoverageItems(coverage.local, 'ELASTICACHE cache', type), [local]);
+  assert.deepEqual(filterCoverageItems(coverage.unplanned, 'worker west-2', type), []);
+  assert.equal(filterCoverageItems(coverage.unplanned, '   ', type), coverage.unplanned);
+  assert.equal(coverage.unplanned.length, 30);
+  assert.equal(coverage.unseen.length, 1);
+  assert.equal(coverage.unverified.length, 1);
+  assert.equal(coverage.local.length, 1);
 });
