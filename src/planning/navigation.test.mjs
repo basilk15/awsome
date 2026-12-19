@@ -14,6 +14,10 @@ test('finds placed services by name, catalog type and imported resource metadata
   assert.deepEqual(findPlanningNodes(nodes, catalog, '  RDS east-1  ').map((node) => node.id), ['one']);
   assert.deepEqual(findPlanningNodes(nodes, catalog, 'DB-PAYMENTS').map((node) => node.id), ['two']);
   assert.deepEqual(findPlanningNodes(nodes, catalog, 'Reports').map((node) => node.id), ['three', 'one']);
+  const targets = ['us-east-1a', 'us-east-1b'].map(targetAvailabilityZone => ({
+    id: targetAvailabilityZone, name: '10.0.0.1', serviceKey: 'target_ip', targetAvailabilityZone
+  }));
+  assert.deepEqual(findPlanningNodes(targets, catalog, '10.0.0.1 east-1b').map(node => node.id), ['us-east-1b']);
 });
 
 test('centers the service at the current zoom and bounds pan at the canvas edges', async () => {

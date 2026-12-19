@@ -1130,6 +1130,8 @@
 .analysisField :is(input, select) { width: 100%; min-width: 0; padding: 8px; scroll-margin-block: 4px; color: var(--ink); background: var(--canvas-surface); border: 1px solid var(--muted); border-radius: 6px; font: inherit; }
 .analysisField :is(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .analysis h3 { margin: 20px 0 8px; }
+.coverageHeading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 20px 0 8px; }
+.coverageHeading h3 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .pathSteps, .analysisGroup ul { padding-inline-start: 26px; }
 .pathSteps li, .analysisGroup li { padding: 5px 0; overflow-wrap: anywhere; }
 .analysis small { display: block; color: var(--muted); }

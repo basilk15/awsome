@@ -211,9 +211,9 @@ function targetRegistrationPlan(targets, regionPrefix = '') {
   const source = `${regionPrefix}target_group-${groupArn}`;
   const nodes = [{ data: { id: source, type: 'target_group', label: 'Web targets' } }];
   const edges = [];
-  for (const { ip, port, index, health = 'healthy' } of targets) {
+  for (const { ip, port, index, zone, health = 'healthy' } of targets) {
     const target = `${regionPrefix}target_ip-${groupArn}-${ip}-${port}-${index}`;
-    nodes.push({ data: { id: target, type: 'target_ip', label: ip } });
+    nodes.push({ data: { id: target, type: 'target_ip', label: ip, ...(zone ? { details: { 'Availability Zone': zone } } : {}) } });
     edges.push({ data: {
       id: `${regionPrefix}edge-target-group-target-${groupArn}-${index}-${ip}`,
       source, target, label: `registered IP target (HTTP, ${port}, ${health})`
@@ -259,6 +259,47 @@ test('append keeps a new port registration even when AWS reuses the raw edge ID'
   assert.equal(result.nodes.length, 3);
   assert.equal(new Set(result.edges.map((edge) => edge.target)).size, 2);
   assert.deepEqual(mergePlanningGraphs(result, incoming), result);
+});
+
+test('append preserves a distinct IP registration and membership when the raw ID is reused in a different zone', () => {
+  const first = { ip: '10.0.0.1', port: 443, index: 0, zone: 'eu-west-1a' };
+  const second = { ...first, zone: 'eu-west-1b' };
+  const original = targetRegistrationPlan([first]);
+  const incoming = targetRegistrationPlan([second]);
+  const catalog = ['target_group', 'target_ip'];
+  const saved = deserializePlanningDocument(serializePlanningDocument({ ...createPlanningDocument(), ...original }, catalog), catalog);
+  assert.equal(saved.nodes.find(node => node.serviceKey === 'target_ip').targetAvailabilityZone, first.zone);
+  const merged = mergePlanningGraphs(saved, incoming);
+  const targets = merged.nodes.filter(node => node.serviceKey === 'target_ip');
+  assert.deepEqual(targets.map(node => node.targetAvailabilityZone), [first.zone, second.zone]);
+  assert.equal(new Set(targets.map(node => node.id)).size, 2);
+  assert.deepEqual(new Set(merged.edges.map(edge => edge.target)), new Set(targets.map(node => node.id)));
+  assert.equal(merged.edges.length, 2);
+  assert.deepEqual(mergePlanningGraphs(merged, incoming), merged);
+});
+
+test('append matches two IP zones after reindexing and keeps legacy imports without a saved zone separate', () => {
+  const first = { ip: '10.0.0.1', port: 443, index: 0, zone: 'eu-west-1a' };
+  const second = { ...first, index: 1, zone: 'eu-west-1b' };
+  const existing = targetRegistrationPlan([first, second]);
+  const reordered = targetRegistrationPlan([{ ...second, index: 0 }, { ...first, index: 1 }], 'eu-west-1::');
+  assert.deepEqual(mergePlanningGraphs(existing, reordered), existing);
+  const legacy = { ...existing, nodes: existing.nodes.map(({ targetAvailabilityZone, ...node }) => node) };
+  const recovered = mergePlanningGraphs(legacy, reordered);
+  assert.equal(recovered.nodes.filter(node => node.serviceKey === 'target_ip').length, 4);
+  assert.equal(recovered.edges.length, 4);
+  assert.deepEqual(mergePlanningGraphs(recovered, reordered), recovered);
+});
+
+test('append does not infer a reindexed registration without a zone among other registrations for the same IP and port', () => {
+  const unknown = { ip: '10.0.0.1', port: 443, index: 0 };
+  const known = { ...unknown, index: 1, zone: 'eu-west-1a' };
+  const existing = targetRegistrationPlan([unknown, known]);
+  const incoming = targetRegistrationPlan([{ ...unknown, index: 3 }, { ...known, index: 0 }]);
+  const merged = mergePlanningGraphs(existing, incoming);
+  assert.deepEqual(merged.nodes.filter(node => node.serviceKey === 'target_ip').map(node => node.targetAvailabilityZone).sort(), ['', '', 'eu-west-1a']);
+  assert.equal(merged.edges.length, 3);
+  assert.deepEqual(mergePlanningGraphs(merged, incoming), merged);
 });
 
 test('deduplication is scoped to the loaded profile and region', () => {

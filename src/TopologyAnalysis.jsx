@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import CapturedResourceProperties from './CapturedResourceProperties.jsx';
 import { resourceInventoryRows } from './resourceInventory.mjs';
-import { filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
-import { formatRemovalSimulation } from './topologyReport.mjs';
+import { coverageGroups, filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
+import { formatPlanCoverage, formatRemovalSimulation } from './topologyReport.mjs';
+import { isIpTargetRegistration } from './targetRegistration.mjs';
 import { formatTopologyTrace, traceStepCaption } from './topologyTrace.mjs';
 import styles from '../styles/Home.module.css';
 
@@ -24,8 +25,8 @@ function downloadText(report, filename) {
 function resourceCaptions(rows) {
   const captions = new Map();
   const graphIdsByLabel = new Map();
-  for (const { graphId, name, id, region } of rows) {
-    const caption = [name !== id && id, region].filter(Boolean).join(' · ');
+  for (const { graphId, name, id, region, targetAvailabilityZone } of rows) {
+    const caption = [name !== id && id, region, targetAvailabilityZone].filter(Boolean).join(' · ');
     const label = [name, caption].filter(Boolean).join(' · ');
     const graphIds = graphIdsByLabel.get(label) ?? [];
     graphIds.push(graphId);
@@ -76,20 +77,26 @@ function ResourceDisclosure({ resource, details, caption }) {
   </details>;
 }
 
-function CoverageResults({ coverage, filter, setFilter, services, planningServices }) {
+function coverageZone(item) {
+  if (!isIpTargetRegistration(item.graphId || item.liveNodeId) && item.liveResourceType !== 'target_ip') return '';
+  return item.targetAvailabilityZone === undefined ? 'Zone not saved' : item.targetAvailabilityZone || 'Zone not reported';
+}
+
+function CoverageResults({ coverage, filter, setFilter, resourceType }) {
   const query = filter.trim().toLowerCase().replace(/\s+/g, ' ');
-  const resourceType = item => item.type || services[item.liveResourceType]?.heading
-    || planningServices.get(item.serviceKey)?.name || item.liveResourceType || item.serviceKey;
-  const groups = [
-    { title: 'Scanned resources outside the plan', items: coverage.unplanned },
-    { title: 'Imported resources unseen in this scan', items: coverage.unseen },
-    ...(coverage.unverified.length ? [{ title: 'Could not verify', items: coverage.unverified,
-      description: 'This scan did not capture enough inventory to tell whether these imported resources are still present.' }] : []),
-    { title: 'Locally designed services', items: coverage.local }
-  ];
-  const results = groups.map(group => ({ ...group, matches: filterCoverageItems(group.items, query, resourceType) }));
+  const groups = coverageGroups(coverage).filter(group => group.items.length || group.key !== 'unverified');
+  const results = groups.map(group => ({
+    ...group,
+    matches: filterCoverageItems(group.items, query, resourceType),
+    captions: resourceCaptions(group.items.map(item => ({
+      graphId: item.graphId || item.id,
+      name: item.name,
+      id: item.graphId ? item.id : item.resourceId || item.liveNodeId || item.id,
+      region: item.region,
+      targetAvailabilityZone: coverageZone(item)
+    })))
+  }));
   const matchCount = results.reduce((count, group) => count + group.matches.length, 0);
-  const captions = resourceCaptions(coverage.unplanned);
   return <>
     <label className={`${styles.analysisField} ${styles.analysisFilter}`}>Search coverage results
       <input type="search" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
@@ -97,11 +104,10 @@ function CoverageResults({ coverage, filter, setFilter, services, planningServic
     <div role="status">{query && (matchCount ? <span className={styles.analysisSearchStatus}>
       {matchCount} matching coverage result{matchCount === 1 ? '' : 's'}.
     </span> : <p>No coverage results match your search.</p>)}</div>
-    {results.map(({ title, items, matches, description }) => <ResultList key={JSON.stringify([title, query])}
+    {results.map(({ key, title, items, matches, description, captions }) => <ResultList key={JSON.stringify([key, query])}
       title={title} description={description} items={matches} totalCount={query ? items.length : undefined}
       initiallyOpen={query ? matches.length > 0 : undefined} renderItem={item => <>
-        {item.name}<small>{[item.graphId ? captions.get(item.graphId) : (item.resourceId || item.liveNodeId || item.id),
-          !item.graphId && item.region, resourceType(item)].filter(Boolean).join(' · ')}</small>
+        {item.name}<small>{[captions.get(item.graphId || item.id), resourceType(item)].filter(Boolean).join(' · ')}</small>
       </>}/>)}
   </>;
 }
@@ -119,8 +125,8 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   const nodeById = useMemo(() => new Map(graph.nodes.map(({ data }) => [data.id, data])), [graph]);
   const pickerCaptions = useMemo(() => resourceCaptions(rows), [rows]);
   const query = filter.trim().toLowerCase();
-  const matchingRows = useMemo(() => query ? rows.filter(({ name, id, type, region }) =>
-    [name, id, type, region].some(value => String(value ?? '').toLowerCase().includes(query))) : rows, [rows, query]);
+  const matchingRows = useMemo(() => query ? rows.filter(({ name, id, type, region, targetAvailabilityZone }) =>
+    [name, id, type, region, targetAvailabilityZone].some(value => String(value ?? '').toLowerCase().includes(query))) : rows, [rows, query]);
   const index = useMemo(() => indexTopology(graph), [graph]);
   const ready = start && end && start !== end;
   const path = useMemo(() => ready && view === 'path' ? tracePath(index, start, end, directed) : null,
@@ -134,6 +140,8 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   const coverage = useMemo(() => view === 'plan' ? reviewPlan(rows, plan, context.profile, regions, graph) : null,
     [view, rows, plan, context, regions, graph]);
   const incompleteInventory = graph.warnings?.length > 0;
+  const resourceType = item => item.type || services[item.liveResourceType]?.heading
+    || planningServices.get(item.serviceKey)?.name || item.liveResourceType || item.serviceKey;
   function openPath() {
     const ids = new Set([start, ...path.map(step => step.id)]);
     onPlan('path', { nodes: graph.nodes.filter(({ data }) => ids.has(data.id)), edges: path.map(step => step.edge) });
@@ -145,6 +153,11 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   function downloadSimulation() {
     const report = formatRemovalSimulation({ context, regions, anchor: start, removed: end, removal, byId, incompleteInventory });
     downloadText(report, 'awsome-removal-simulation.txt');
+  }
+  function downloadCoverage() {
+    const incomplete = incompleteInventory || graph.coverage?.some(entry => entry.failed || entry.unavailableTypes?.length || entry.incompleteEdges);
+    const report = formatPlanCoverage({ context, regions, plan, rows, coverage, resourceType, incompleteInventory: incomplete });
+    downloadText(report, 'awsome-plan-coverage.txt');
   }
   return <section className={styles.analysis} aria-label="Topology analysis">
     <header><h2>Topology analysis</h2></header>
@@ -190,10 +203,13 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
             caption={disconnected.captions.get(resource.graphId)}/>}/>}
       </> : <p role="status">The selected resources were already disconnected in this scan.</p>)}
     </> : <>
-      <h3>{plan.name}</h3><p>{rows.length - coverage.unplanned.length} of {rows.length} scanned resources are linked to this plan. Matches use imported resource identity, profile, and region.</p>
+      <div className={styles.coverageHeading}><h3>{plan.name}</h3>
+        <button type="button" className={styles.secondaryBtn} onClick={downloadCoverage}>Download full coverage</button>
+      </div>
+      <p>{rows.length - coverage.unplanned.length} of {rows.length} scanned resources have confirmed links to this plan.</p>
       {rows.length > 0 && <meter aria-label="Scanned resources represented in plan" min={0} max={rows.length} value={rows.length - coverage.unplanned.length}/>}
       <CoverageResults coverage={coverage} filter={coverageFilter} setFilter={setCoverageFilter}
-        services={services} planningServices={planningServices}/>
+        resourceType={resourceType}/>
       {coverage.unplanned.length > 0 && <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={() => onPlan('full')}>Open full scan in planner</button>}
     </>}
   </section>;

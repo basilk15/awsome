@@ -19,6 +19,7 @@ export function isSourceLinkedPlanningNode(node) {
   return Boolean(
     node.provenance || node.liveNodeId || node.resourceId || node.liveResourceType
     || node.originalResourceLabel || node.profile || node.region
+    || node.targetAvailabilityZone !== undefined
     || node.terraformAddress || node.terraformResourceType
   );
 }
@@ -196,6 +197,7 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
     const resourceId = optionalString(node.resourceId, MAX_PLANNING_RESOURCE_ID_LENGTH);
     const liveResourceType = optionalString(node.liveResourceType, 80);
     const liveNodeId = optionalString(node.liveNodeId, 2048);
+    const targetAvailabilityZone = typeof node.targetAvailabilityZone === 'string' ? node.targetAvailabilityZone.trim().slice(0, 80) : undefined;
     const profile = optionalString(node.profile, 160);
     const region = optionalString(node.region, 80);
     const terraformAddress = optionalString(node.terraformAddress, 2048);
@@ -214,6 +216,7 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
       ...(resourceId ? { resourceId } : {}),
       ...(liveResourceType ? { liveResourceType } : {}),
       ...(liveNodeId ? { liveNodeId } : {}),
+      ...(targetAvailabilityZone !== undefined ? { targetAvailabilityZone } : {}),
       ...(profile ? { profile } : {}),
       ...(region ? { region } : {}),
       ...(terraformAddress ? { terraformAddress } : {}),

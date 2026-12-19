@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { indexTopology, simulateRemoval } from './topologyAnalysis.mjs';
-import { formatRemovalSimulation, INCOMPLETE_INVENTORY_NOTICE } from './topologyReport.mjs';
+import { indexTopology, reviewPlan, simulateRemoval } from './topologyAnalysis.mjs';
+import { formatPlanCoverage, formatRemovalSimulation, INCOMPLETE_INVENTORY_NOTICE } from './topologyReport.mjs';
 
 const context = { profile: 'production', loadedAt: '2026-12-13T13:21:00.000Z' };
 const regions = ['us-east-1', 'us-west-2'];
@@ -97,4 +97,50 @@ test('exports the updated selection with zero disconnected resources', () => {
   assert.equal(simulateRemoval(index, 'anchor', ''), null);
   assert.equal(simulateRemoval(index, 'anchor', 'anchor'), null);
   assert.equal(simulateRemoval(index, 'anchor', 'island'), null);
+});
+
+test('coverage export includes all groups, every page, linked resources and escaped registration identity', () => {
+  const region = regions[0];
+  const profile = context.profile;
+  const imported = { provenance: 'imported-from-live', profile, region };
+  const target = 'target_ip-arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/web/0123456789abcdef-10.0.0.1-443-0';
+  const current = { ...resource(target, '10.0.0.1', '10.0.0.1'), type: 'Registered IP Target', targetAvailabilityZone: 'us-east-1b' };
+  const missing = { ...imported, id: 'old-zone', name: 'Target\u202e\nold', resourceId: current.id, liveNodeId: target,
+    liveResourceType: 'target_ip', targetAvailabilityZone: 'us-east-1a' };
+  const legacy = { ...missing, id: 'legacy-zone', name: 'Legacy target', targetAvailabilityZone: undefined };
+  const link = { ...imported, id: 'linked', name: 'Linked worker', liveNodeId: 'ec2-linked', liveResourceType: 'ec2' };
+  const unavailable = { ...imported, id: 'missing-subnet', name: 'Private subnet', liveNodeId: 'subnet-missing', liveResourceType: 'subnet' };
+  const local = { id: 'custom-node', name: '=Cache', serviceKey: 'elasticache' };
+  const excluded = { ...missing, id: 'other-profile', profile: 'private-profile', name: 'Excluded resource' };
+  const rows = [resource('ec2-linked'), current, ...Array.from({ length: 28 }, (_, i) => resource(`ec2-worker-${i + 1}`))];
+  const plan = { id: 'plan-1', name: 'Plan\nwith\\name', updatedAt: '2026-12-13T13:20:00.000Z', nodes: [missing, legacy, link, unavailable, local, excluded] };
+  const coverage = reviewPlan(rows, plan, profile, regions, { coverage: [{ region, unavailableTypes: ['subnet'] }] });
+  const report = formatPlanCoverage({ context, regions, plan, rows, coverage,
+    resourceType: item => item.type || item.liveResourceType || item.serviceKey || 'EC2 Instance', incompleteInventory: true });
+  assert.match(report, /^Architecture: Plan\\nwith\\\\name$/m);
+  assert.match(report, /^Confirmed scan links: 1 of 30$/m);
+  assert.match(report, /^Linked scanned resources: 1$/m);
+  assert.match(report, /^Scanned resources without confirmed links: 29$/m);
+  assert.match(report, /^Imported resources unseen in this scan: 1$/m);
+  assert.match(report, /^Could not verify: 2$/m);
+  assert.match(report, /^Locally designed services: 1$/m);
+  assert.match(report, /^29\. ec2-worker-28$/m);
+  assert.match(report, /^1\. Target\\u\{202e\}\\nold$/m);
+  assert.match(report, /^   Availability Zone: us-east-1b$/m);
+  assert.match(report, /^   Availability Zone: us-east-1a$/m);
+  assert.match(report, /^   Availability Zone: Not saved$/m);
+  assert(report.includes('Graph ID: ' + target) && report.includes('Imported graph ID: ' + target));
+  assert(report.includes(INCOMPLETE_INVENTORY_NOTICE));
+  assert.doesNotMatch(report, /Excluded resource|private-profile/);
+  assert.equal(report.match(/^\d+\. /gm).length, 34);
+});
+
+test('coverage export remains available when the scan and architecture have empty result groups', () => {
+  const plan = { id: 'empty', name: 'Empty', updatedAt: context.loadedAt, nodes: [] };
+  const coverage = reviewPlan([], plan, context.profile, regions);
+  const report = formatPlanCoverage({ context, regions, plan, rows: [], coverage, resourceType: () => 'Unknown', incompleteInventory: false });
+  assert.match(report, /^Confirmed scan links: 0 of 0$/m);
+  assert.match(report, /^Linked scanned resources: 0$/m);
+  assert.match(report, /^Could not verify: 0$/m);
+  assert.doesNotMatch(report, /^\d+\. |incomplete inventory\. Some/m);
 });

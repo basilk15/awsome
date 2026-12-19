@@ -1,4 +1,5 @@
 import { graphRegions, sameScanSource, splitLiveGraphId } from './liveRegions.mjs';
+import { targetRegistrationBase } from './targetRegistration.mjs';
 
 export function formatSavedScanTime(capturedAt) {
   return new Date(Number(capturedAt)).toLocaleString();
@@ -50,10 +51,10 @@ function registrationKeys(nodes) {
   const byKey = new Map();
   const ambiguous = new Set();
   for (const [id, data] of nodes) {
-    const { region, localId } = splitLiveGraphId(id);
-    const registration = /^(target_(?:ec2|ip|lambda|alb)-.+-(?:default|\d+))-\d+$/.exec(localId);
+    const { region } = splitLiveGraphId(id);
+    const registration = targetRegistrationBase(id);
     if (!registration) continue;
-    const key = JSON.stringify(['target', region, registration[1], data.details?.['Availability Zone'] ?? '']);
+    const key = JSON.stringify(['target', region, registration, data.details?.['Availability Zone'] ?? '']);
     if (byKey.has(key)) ambiguous.add(key);
     else byKey.set(key, id);
   }

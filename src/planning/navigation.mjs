@@ -4,7 +4,7 @@ import { DEFAULT_PLANNING_ZOOM, MIN_PLANNING_ZOOM } from '../planningDocument.mj
 export function findPlanningNodes(nodes, catalog, query) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return nodes.filter((node) => {
-    const fields = [node.name, node.serviceKey, catalog.get(node.serviceKey)?.name, node.resourceId, node.region];
+    const fields = [node.name, node.serviceKey, catalog.get(node.serviceKey)?.name, node.resourceId, node.region, node.targetAvailabilityZone];
     const searchable = fields.join(' ').toLowerCase();
     return words.every((word) => searchable.includes(word));
   }).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id));

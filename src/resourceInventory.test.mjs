@@ -11,7 +11,7 @@ test('projects filtered nodes into inventory rows with distinct regional graph k
   assert.deepEqual(inventory.resourceInventoryRows(nodes, { profile: 'team' }, { vpc: { heading: 'VPC', fallbackColor: '#123456' } }), [
     { graphId: 'us-east-1::vpc-vpc-1', name: 'Core network', id: 'vpc-1', type: 'VPC', region: 'us-east-1', profile: 'team', color: '#123456' },
     { graphId: 'us-west-2::vpc-vpc-1', name: 'vpc-1', id: 'vpc-1', type: 'VPC', region: 'us-west-2', profile: 'team', color: '#123456' },
-    { graphId: 'us-east-1::target_ip-2001:db8::42-443-0', name: '2001:db8::42', id: '2001:db8::42', type: 'target_ip', region: 'us-east-1', profile: 'team', color: undefined }
+    { graphId: 'us-east-1::target_ip-2001:db8::42-443-0', name: '2001:db8::42', id: '2001:db8::42', type: 'target_ip', region: 'us-east-1', profile: 'team', color: undefined, targetAvailabilityZone: '' }
   ]);
 });
 import { inventoryResourceId, resourceInventoryCsv } from './resourceInventory.mjs';

@@ -554,7 +554,7 @@ function PlanningFinder({ nodes, edges, onChoose }) {
         {results.slice(0, limit).map((node) => {
           const service = planningServiceByKey.get(node.serviceKey);
           const name = node.name || service?.name || 'Untitled service';
-          const subtitle = [service?.name !== name && service?.name, node.region, node.resourceId].filter(Boolean).join(' · ');
+          const subtitle = [service?.name !== name && service?.name, node.region, node.targetAvailabilityZone, node.resourceId].filter(Boolean).join(' · ');
           return <button type="button" key={node.id} className={styles.plannerFinderResult} onClick={() => choose(node)}>
             <PlanningServiceIcon service={service} small />
             <span><strong>{name}</strong>{subtitle ? <small>{subtitle}</small> : null}</span>
@@ -1623,7 +1623,7 @@ function PlanningWorkspace({ planning }) {
               <div><dt>Provenance</dt><dd>Imported from a Terraform plan</dd></div>
               <div><dt>Terraform address</dt><dd>{selectedNode.terraformAddress}</dd></div>
               <div><dt>Terraform resource type</dt><dd>{selectedNode.terraformResourceType}</dd></div>
-            </> : selectedNode.provenance ? <><div><dt>Provenance</dt><dd>Imported from live topology</dd></div><div><dt>Original label</dt><dd>{selectedNode.originalResourceLabel}</dd></div><div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div><div><dt>Live resource type</dt><dd>{selectedNode.liveResourceType}</dd></div><div><dt>Profile</dt><dd>{selectedNode.profile}</dd></div><div><dt>Region</dt><dd>{selectedNode.region}</dd></div></> : null}
+            </> : selectedNode.provenance ? <><div><dt>Provenance</dt><dd>Imported from live topology</dd></div><div><dt>Original label</dt><dd>{selectedNode.originalResourceLabel}</dd></div><div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div><div><dt>Live resource type</dt><dd>{selectedNode.liveResourceType}</dd></div><div><dt>Profile</dt><dd>{selectedNode.profile}</dd></div><div><dt>Region</dt><dd>{selectedNode.region}</dd></div>{selectedNode.liveResourceType === 'target_ip' && <div><dt>Availability Zone</dt><dd>{selectedNode.targetAvailabilityZone === undefined ? 'Not saved' : selectedNode.targetAvailabilityZone || 'Not reported'}</dd></div>}</> : null}
             <div><dt>Category</dt><dd>{selectedNodeService.category}</dd></div>
             <div><dt>Connections</dt><dd>{edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length}</dd></div>
           </dl>

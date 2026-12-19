@@ -1,9 +1,9 @@
 import { splitLiveGraphId } from './liveRegions.mjs';
 import { IMPORTED_FROM_LIVE } from './planning/liveTopology.mjs';
 import { MAX_PLANNING_RESOURCE_ID_LENGTH } from './planningDocument.mjs';
+import { isIpTargetRegistration, targetRegistrationBase, targetRegistrationIdentity } from './targetRegistration.mjs';
 
 const LEGACY_LIVE_ID_LENGTH = 320;
-const TARGET_REGISTRATION_ID = /^(target_(?:ec2|ip|lambda|alb)-.+-(?:default|\d+))-\d+$/;
 
 export function indexTopology(graph) {
   const neighbors = new Map(graph.nodes.map(({ data }) => [data.id, []]));
@@ -60,12 +60,7 @@ const identity = (region, id) => JSON.stringify([region, id]);
 const localId = id => splitLiveGraphId(id || '').localId;
 const rowIdentity = row => identity(row.region, localId(row.graphId));
 const nodeIdentity = node => identity(node.region, localId(node.liveNodeId));
-
-function registrationIdentity(region, local) {
-  // Native target registration IDs end in an enumeration index after the port.
-  const match = TARGET_REGISTRATION_ID.exec(local);
-  return match && identity(region, match[1]);
-}
+const isIpImport = node => node.liveResourceType === 'target_ip' || isIpTargetRegistration(node.liveNodeId);
 
 function legacyIdentity(node) {
   if (node.liveNodeId?.length === LEGACY_LIVE_ID_LENGTH) return identity(node.region, node.liveNodeId);
@@ -93,19 +88,16 @@ function matchUniqueCandidates(imported, candidatesFor, matchedNodes, matchedRow
   }
 }
 
-function classifyUnmatchedImports(nodes, { coverage = [], warnings = [] }) {
-  if (!coverage.length) {
-    return warnings.length ? { unseen: [], unverified: nodes } : { unseen: nodes, unverified: [] };
-  }
-
+function classifyUnmatchedImports(nodes, { coverage = [], warnings = [] }, ambiguous) {
   const coverageByRegion = new Map(coverage.map(entry => [entry.region, entry]));
   const unseen = [];
   const unverified = [];
   for (const node of nodes) {
     const regionCoverage = coverageByRegion.get(node.region);
     const unavailable = regionCoverage?.unavailableTypes ?? [];
-    if (!regionCoverage || regionCoverage.failed || unavailable.includes('*')
-      || unavailable.includes(node.liveResourceType) || (unavailable.length > 0 && !node.liveResourceType)) {
+    const incomplete = coverage.length ? !regionCoverage || regionCoverage.failed || unavailable.includes('*')
+      || unavailable.includes(node.liveResourceType) || (unavailable.length > 0 && !node.liveResourceType) : warnings.length > 0;
+    if (ambiguous.has(node) || incomplete) {
       unverified.push(node);
     } else {
       unseen.push(node);
@@ -115,18 +107,21 @@ function classifyUnmatchedImports(nodes, { coverage = [], warnings = [] }) {
 }
 
 export function reviewPlan(rows, plan, profile, regions, graph = {}) {
-  const live = new Set(rows.map(rowIdentity));
   const imported = plan.nodes.filter(node => node.provenance === IMPORTED_FROM_LIVE
     && node.profile === profile && regions.includes(node.region));
-  const represented = new Set(imported.map(nodeIdentity));
-  const matchedRows = new Set(rows.filter(row => represented.has(rowIdentity(row))));
-  const matchedNodes = new Set(imported.filter(node => live.has(nodeIdentity(node))));
+  const ipImports = imported.filter(isIpImport);
+  const otherImports = imported.filter(node => !isIpImport(node));
+  const otherRows = rows.filter(row => !isIpTargetRegistration(row.graphId));
+  const live = new Set(otherRows.map(rowIdentity));
+  const represented = new Set(otherImports.map(nodeIdentity));
+  const matchedRows = new Set(otherRows.filter(row => represented.has(rowIdentity(row))));
+  const matchedNodes = new Set(otherImports.filter(node => live.has(nodeIdentity(node))));
 
   const registrations = new Map();
   const legacyPrefixes = new Map();
-  for (const row of rows) {
+  for (const row of otherRows) {
     const local = localId(row.graphId);
-    const key = registrationIdentity(row.region, local);
+    const key = targetRegistrationIdentity(row.region, local);
     if (key && !matchedRows.has(row)) indexCandidate(registrations, key, row);
     // Old plans clipped either unqualified or region-qualified IDs before saving.
     for (const id of [local, `${row.region}::${local}`]) {
@@ -135,11 +130,11 @@ export function reviewPlan(rows, plan, profile, regions, graph = {}) {
       }
     }
   }
-  matchUniqueCandidates(imported, node => {
+  matchUniqueCandidates(otherImports, node => {
     if (legacyPrefixes.has(legacyIdentity(node))) return;
-    return registrations.get(registrationIdentity(node.region, localId(node.liveNodeId)));
+    return registrations.get(targetRegistrationIdentity(node.region, node.liveNodeId));
   }, matchedNodes, matchedRows);
-  matchUniqueCandidates(imported, node => {
+  matchUniqueCandidates(otherImports, node => {
     const candidates = legacyPrefixes.get(legacyIdentity(node));
     if (candidates?.length !== 1 || !node.resourceId) return candidates;
     const [row] = candidates;
@@ -148,19 +143,60 @@ export function reviewPlan(rows, plan, profile, regions, graph = {}) {
     }
   }, matchedNodes, matchedRows);
 
+  // IP targets can share the same group, IP and port across Availability Zones.
+  // Never use a raw list index to match these registrations between scans.
+  const ipByIdentity = new Map();
+  const ipByBase = new Map();
+  for (const row of rows) {
+    if (!isIpTargetRegistration(row.graphId)) continue;
+    const base = targetRegistrationBase(row.graphId);
+    if (base) indexCandidate(ipByBase, identity(row.region, base), row);
+    const key = targetRegistrationIdentity(row.region, row.graphId, row.targetAvailabilityZone);
+    if (key) indexCandidate(ipByIdentity, key, row);
+  }
+  const ipImportsByBase = new Map();
+  for (const node of ipImports) {
+    indexCandidate(ipImportsByBase, identity(node.region, targetRegistrationBase(node.liveNodeId)), node);
+  }
+  matchUniqueCandidates(ipImports, node => {
+    const base = identity(node.region, targetRegistrationBase(node.liveNodeId));
+    // If both captures omitted the zone, only a unique unqualified registration is comparable.
+    if (node.targetAvailabilityZone === '' && (ipByBase.get(base)?.length !== 1 || ipImportsByBase.get(base)?.length !== 1)) return;
+    return ipByIdentity.get(targetRegistrationIdentity(node.region, node.liveNodeId, node.targetAvailabilityZone));
+  }, matchedNodes, matchedRows);
+
+  const ambiguous = new Set(ipImports.filter(node => {
+    if (matchedNodes.has(node)) return false;
+    const base = targetRegistrationBase(node.liveNodeId);
+    if (!base) return true;
+    const candidates = ipByBase.get(identity(node.region, base)) || [];
+    return candidates.some(row => !node.targetAvailabilityZone || !row.targetAvailabilityZone
+      || node.targetAvailabilityZone === row.targetAvailabilityZone);
+  }));
+
   return {
     unplanned: rows.filter(row => !matchedRows.has(row)),
-    ...classifyUnmatchedImports(imported.filter(node => !matchedNodes.has(node)), graph),
+    ...classifyUnmatchedImports(imported.filter(node => !matchedNodes.has(node)), graph, ambiguous),
     local: plan.nodes.filter(node => !node.provenance)
   };
+}
+
+export function coverageGroups(coverage) {
+  return [
+    { key: 'unplanned', title: 'Scanned resources without confirmed links', items: coverage.unplanned },
+    { key: 'unseen', title: 'Imported resources unseen in this scan', items: coverage.unseen },
+    { key: 'unverified', title: 'Could not verify', items: coverage.unverified,
+      description: 'Incomplete inventory or uncertain registration identity prevents verification.' },
+    { key: 'local', title: 'Locally designed services', items: coverage.local }
+  ];
 }
 
 export function filterCoverageItems(items, query, resourceType) {
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return items;
   return items.filter(item => {
-    const fields = [item.name, item.resourceId || item.id, item.graphId, item.liveNodeId,
-      resourceType(item), item.region].filter(Boolean).join(' ').toLowerCase();
+    const fields = [item.name, item.id, item.resourceId, item.graphId, item.liveNodeId,
+      resourceType(item), item.region, item.targetAvailabilityZone].filter(Boolean).join(' ').toLowerCase();
     return terms.every(term => fields.includes(term));
   });
 }

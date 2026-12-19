@@ -131,6 +131,74 @@ test('plan coverage accounts for exact target registrations before matching uniq
   });
 });
 
+function ipGraph(registrations, qualified = true) {
+  return { nodes: registrations.map(({ zone, index = 0, port = 443 }) => ({ data: {
+    id: `${qualified ? `${region}::` : ''}target_ip-${targetGroupArn}-2001:db8::42-${port}-${index}`,
+    label: '2001:db8::42', type: 'target_ip', ...(zone !== undefined ? { details: { 'Availability Zone': zone } } : {})
+  } })), edges: [] };
+}
+
+function ipPlan(registrations) {
+  const converted = convertLiveTopologyToPlan(ipGraph(registrations), context);
+  return deserializePlanningDocument(serializePlanningDocument({ ...createPlanningDocument(), ...converted }, ['target_ip']), ['target_ip']);
+}
+
+const coverageForIp = (plan, registrations, graph = {}) => {
+  const rows = resourceInventoryRows(ipGraph(registrations, false).nodes, context, {});
+  return { rows, result: reviewPlan(rows, plan, context.profile, context.regions, graph) };
+};
+
+test('coverage compares IP registration zones before raw graph IDs and survives reindexing and plan JSON', () => {
+  const first = { zone: `${region}a`, index: 0 };
+  const second = { zone: `${region}b`, index: 1 };
+  const plan = ipPlan([first]);
+  const replaced = coverageForIp(plan, [{ ...second, index: 0 }]);
+  assert.equal(plan.nodes[0].targetAvailabilityZone, first.zone);
+  assert.deepEqual(replaced.result, { unplanned: replaced.rows, unseen: plan.nodes, unverified: [], local: [] });
+  const both = coverageForIp(plan, [{ ...second, index: 0 }, { ...first, index: 1 }]);
+  assert.deepEqual(both.result, { unplanned: [both.rows[0]], unseen: [], unverified: [], local: [] });
+  const reordered = coverageForIp(ipPlan([first, second]), [{ ...second, index: 0 }, { ...first, index: 1 }]);
+  assert.deepEqual(reordered.result, { unplanned: [], unseen: [], unverified: [], local: [] });
+});
+
+test('coverage withholds a link when an old plan lacks the zone or registration identity is ambiguous', () => {
+  const first = { zone: `${region}a`, index: 0 };
+  const plan = ipPlan([first]);
+  const legacy = { ...plan, nodes: plan.nodes.map(({ targetAvailabilityZone, ...node }) => node) };
+  const unknown = coverageForIp(legacy, [first]);
+  assert.deepEqual(unknown.result, { unplanned: unknown.rows, unseen: [], unverified: legacy.nodes, local: [] });
+  const absent = coverageForIp(legacy, []);
+  assert.deepEqual(absent.result, { unplanned: [], unseen: legacy.nodes, unverified: [], local: [] });
+  const duplicate = coverageForIp(plan, [first, { ...first, index: 1 }]);
+  assert.deepEqual(duplicate.result, { unplanned: duplicate.rows, unseen: [], unverified: plan.nodes, local: [] });
+  const missingZone = coverageForIp(plan, [{}]);
+  assert.deepEqual(missingZone.result, { unplanned: missingZone.rows, unseen: [], unverified: plan.nodes, local: [] });
+  const noZonePlan = ipPlan([{}]);
+  assert.equal(noZonePlan.nodes[0].targetAvailabilityZone, '');
+  const noZoneAgain = coverageForIp(noZonePlan, [{ index: 5 }]);
+  assert.deepEqual(noZoneAgain.result, { unplanned: [], unseen: [], unverified: [], local: [] });
+  const mixedZones = coverageForIp(noZonePlan, [{ index: 5 }, first]);
+  assert.deepEqual(mixedZones.result, { unplanned: mixedZones.rows, unseen: [], unverified: noZonePlan.nodes, local: [] });
+  const incompleteIdentity = { nodes: [{ ...legacy.nodes[0], liveNodeId: undefined }] };
+  assert.deepEqual(coverageForIp(incompleteIdentity, []).result, { unplanned: [], unseen: [], unverified: incompleteIdentity.nodes, local: [] });
+  const differentPort = coverageForIp(plan, [{ ...first, port: 8443 }]);
+  assert.deepEqual(differentPort.result, { unplanned: differentPort.rows, unseen: plan.nodes, unverified: [], local: [] });
+});
+
+test('IP registration coverage preserves region, profile and incomplete inventory boundaries', () => {
+  const first = { zone: `${region}a` };
+  const plan = ipPlan([first]);
+  const otherRegion = 'us-east-1';
+  const current = resourceInventoryRows(ipGraph([first], false).nodes, context, {})[0];
+  const elsewhere = { ...current, region: otherRegion };
+  const otherProfile = { ...plan.nodes[0], profile: 'another' };
+  const partial = reviewPlan([elsewhere, current], { nodes: [otherProfile, ...plan.nodes] }, context.profile,
+    [region, otherRegion], { coverage: [{ region, unavailableTypes: ['target_ip'] }] });
+  assert.deepEqual(partial, { unplanned: [elsewhere], unseen: [], unverified: [], local: [] });
+  const unavailable = coverageForIp(plan, [{ zone: `${region}b` }], { coverage: [{ region, unavailableTypes: ['target_ip'] }] });
+  assert.deepEqual(unavailable.result, { unplanned: unavailable.rows, unseen: [], unverified: plan.nodes, local: [] });
+});
+
 function liveImport(liveNodeId, liveResourceType, region = 'us-east-1') {
   return { provenance: 'imported-from-live', profile: 'prod', region, liveNodeId, liveResourceType };
 }
@@ -231,6 +299,7 @@ test('coverage search finds resources across all four groups without changing co
   assert.deepEqual(filterCoverageItems(coverage.unplanned, '  EC2   worker 29  ', type), [rows[29]]);
   assert.deepEqual(filterCoverageItems(coverage.unplanned, 'us-east-1::ec2-i-29', type), [rows[29]]);
   assert.deepEqual(filterCoverageItems(coverage.unseen, 'vpc-1 east-1', type), [unseen]);
+  assert.deepEqual(filterCoverageItems(coverage.unseen, 'saved-vpc', type), [unseen]);
   assert.deepEqual(filterCoverageItems(coverage.unverified, 'subnet-subnet-1', type), [unverified]);
   assert.deepEqual(filterCoverageItems(coverage.local, 'ELASTICACHE cache', type), [local]);
   assert.deepEqual(filterCoverageItems(coverage.unplanned, 'worker west-2', type), []);

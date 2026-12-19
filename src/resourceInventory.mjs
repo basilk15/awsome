@@ -1,5 +1,6 @@
 import { liveNodeRegion, splitLiveGraphId } from './liveRegions.mjs';
 import { getLiveTopologyNodeType } from './liveTopologyFilter.mjs';
+import { capturedTargetAvailabilityZone } from './targetRegistration.mjs';
 
 const registrationTypes = new Set(['target_ec2', 'target_ip', 'target_lambda', 'target_alb']);
 
@@ -28,7 +29,8 @@ export function resourceInventoryRows(nodes, context, services) {
       type: service?.heading || type || 'AWS resource',
       region: liveNodeRegion(data, context?.regions?.length === 1 ? context.region : ''),
       profile: context?.profile,
-      color: service?.fallbackColor
+      color: service?.fallbackColor,
+      ...(type === 'target_ip' ? { targetAvailabilityZone: capturedTargetAvailabilityZone(data) } : {})
     };
   });
 }

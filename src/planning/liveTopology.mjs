@@ -1,6 +1,7 @@
 import { liveNodeRegion, splitLiveGraphId } from '../liveRegions.mjs';
 import { getLiveTopologyNodeType } from '../liveTopologyFilter.mjs';
 import { inventoryResourceId } from '../resourceInventory.mjs';
+import { capturedTargetAvailabilityZone, isIpTargetRegistration, targetRegistrationBase, targetRegistrationIdentity } from '../targetRegistration.mjs';
 
 export const PLANNING_CANVAS_SIZE = 3000;
 export const DEFAULT_NODE_WIDTH = 168;
@@ -63,6 +64,7 @@ function normalizeLiveNodes(graph, context) {
       liveResourceType,
       resourceId,
       resourceLabel,
+      ...(liveResourceType === 'target_ip' ? { targetAvailabilityZone: capturedTargetAvailabilityZone(data) } : {}),
       profile: cleanString(context?.profile) || 'default',
       region: cleanString(liveNodeRegion(data, context?.region)) || 'unknown'
     }];
@@ -223,6 +225,7 @@ export function convertLiveTopologyToPlan(graph, context = {}) {
       resourceId: node.resourceId,
       liveResourceType: node.liveResourceType,
       liveNodeId: node.liveNodeId,
+      ...(node.targetAvailabilityZone !== undefined ? { targetAvailabilityZone: node.targetAvailabilityZone } : {}),
       profile: node.profile,
       region: node.region
     };
@@ -246,6 +249,10 @@ export function convertLiveTopologyToPlan(graph, context = {}) {
 
 function importedNodeIdentity(node) {
   if (node?.provenance !== IMPORTED_FROM_LIVE) return '';
+  if (node.liveResourceType === 'target_ip' || isIpTargetRegistration(node.liveNodeId)) {
+    const registration = importedRegistrationIdentity(node);
+    return registration ? JSON.stringify([registration, splitLiveGraphId(node.liveNodeId).localId]) : '';
+  }
   const resourceIdentity = splitLiveGraphId(cleanString(node.liveNodeId)).localId
     || `${cleanString(node.liveResourceType)}\u0000${cleanString(node.resourceId)}`;
   return `${cleanString(node.profile)}\u0000${cleanString(node.region)}\u0000${resourceIdentity}`;
@@ -253,10 +260,14 @@ function importedNodeIdentity(node) {
 
 function importedRegistrationIdentity(node) {
   if (node?.provenance !== IMPORTED_FROM_LIVE) return '';
-  const { localId } = splitLiveGraphId(cleanString(node.liveNodeId));
-  // A registration ID ends in its port (or “default”) followed by the AWS list index.
-  const registration = /^(target_(?:ec2|ip|lambda|alb)-.+-(?:default|\d+))-\d+$/.exec(localId);
-  return registration ? JSON.stringify([cleanString(node.profile), cleanString(node.region), registration[1]]) : '';
+  const registration = targetRegistrationIdentity(cleanString(node.region), node.liveNodeId, node.targetAvailabilityZone);
+  return registration ? JSON.stringify([cleanString(node.profile), registration]) : '';
+}
+
+function importedIpBaseIdentity(node) {
+  if (node?.provenance !== IMPORTED_FROM_LIVE || !isIpTargetRegistration(node.liveNodeId)) return '';
+  const base = targetRegistrationBase(node.liveNodeId);
+  return base ? JSON.stringify([cleanString(node.profile), cleanString(node.region), base]) : '';
 }
 
 function indexUniqueIds(items, identify) {
@@ -362,13 +373,17 @@ export function mergePlanningGraphs(existingPlan, importedPlan) {
   const identityToNodeId = new Map(nodes.map((node) => [importedNodeIdentity(node), node.id]).filter(([identity]) => identity));
   const existingRegistrations = indexUniqueIds(existingNodes, importedRegistrationIdentity);
   const incomingRegistrations = indexUniqueIds(incomingNodes, importedRegistrationIdentity);
+  const existingIpBases = indexUniqueIds(existingNodes, importedIpBaseIdentity);
+  const incomingIpBases = indexUniqueIds(incomingNodes, importedIpBaseIdentity);
   const incomingIdMap = new Map();
 
   for (const incoming of incomingNodes) {
     const identity = importedNodeIdentity(incoming);
     const registration = importedRegistrationIdentity(incoming);
+    const base = importedIpBaseIdentity(incoming);
+    const uniqueRegistration = incoming.targetAvailabilityZone !== '' || (existingIpBases.get(base) && incomingIpBases.get(base));
     const existingId = identityToNodeId.get(identity)
-      || (incomingRegistrations.get(registration) && existingRegistrations.get(registration));
+      || (uniqueRegistration && incomingRegistrations.get(registration) && existingRegistrations.get(registration));
     if (existingId) {
       incomingIdMap.set(incoming.id, existingId);
       continue;

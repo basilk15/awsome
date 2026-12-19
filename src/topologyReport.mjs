@@ -1,3 +1,6 @@
+import { coverageGroups } from './topologyAnalysis.mjs';
+import { isIpTargetRegistration } from './targetRegistration.mjs';
+
 export const INCOMPLETE_INVENTORY_NOTICE = 'This scan has incomplete inventory. Some resources and connections may be missing.';
 
 const escapes = { '\\': '\\\\', '\n': '\\n', '\r': '\\r', '\t': '\\t' };
@@ -60,5 +63,42 @@ export function formatRemovalSimulation({ context, regions, anchor, removed, rem
     const resource = byId.get(graphId);
     lines.push('', (index + 1) + '. ' + singleLine(resource.name), ...resourceIdentityLines(resource, graphId, identityCounts));
   });
+  return lines.join('\n') + '\n';
+}
+
+export function formatPlanCoverage({ context, regions, plan, rows, coverage, resourceType, incompleteInventory }) {
+  const unplanned = new Set(coverage.unplanned.map(row => row.graphId));
+  const linked = rows.filter(row => !unplanned.has(row.graphId));
+  const groups = [{ title: 'Linked scanned resources', items: linked }, ...coverageGroups(coverage)];
+  const lines = [
+    'AWSome plan coverage', '', ...scanMetadata(context, regions), '',
+    'Architecture: ' + singleLine(plan.name),
+    'Architecture ID: ' + singleLine(plan.id),
+    'Architecture updated at: ' + singleLine(plan.updatedAt), '',
+    'Confirmed scan links: ' + linked.length + ' of ' + rows.length,
+    'Matches use the imported resource identity, AWS profile, region, and IP target registration Availability Zone.',
+    'Imports from other profiles, regions, or Terraform are excluded from this review.',
+    'Includes the complete coverage results regardless of search or pagination.'
+  ];
+  if (incompleteInventory) lines.push(INCOMPLETE_INVENTORY_NOTICE);
+  for (const group of groups) {
+    lines.push('', group.title + ': ' + group.items.length);
+    if (group.description) lines.push(group.description);
+    group.items.forEach((item, index) => {
+      lines.push('', `${index + 1}. ${singleLine(item.name)}`, '   Resource type: ' + singleLine(resourceType(item) || 'Unknown'));
+      if (item.graphId) {
+        lines.push('   Resource ID: ' + singleLine(item.id), '   Graph ID: ' + singleLine(item.graphId));
+      } else {
+        lines.push('   Plan node ID: ' + singleLine(item.id));
+        if (item.resourceId) lines.push('   Resource ID: ' + singleLine(item.resourceId));
+        if (item.liveNodeId) lines.push('   Imported graph ID: ' + singleLine(item.liveNodeId));
+      }
+      if (item.region || item.graphId || item.liveNodeId) lines.push('   Region: ' + singleLine(item.region || 'Unknown'));
+      if (isIpTargetRegistration(item.graphId || item.liveNodeId) || item.liveResourceType === 'target_ip') {
+        const zone = item.targetAvailabilityZone === undefined ? 'Not saved' : item.targetAvailabilityZone || 'Not reported';
+        lines.push('   Availability Zone: ' + singleLine(zone));
+      }
+    });
+  }
   return lines.join('\n') + '\n';
 }
