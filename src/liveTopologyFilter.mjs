@@ -75,10 +75,10 @@ export function normaliseLiveTopologyTypes(selectedTypes) {
  * selected resource types. The text query covers label, id, type, and both
  * keys and values in details.
  */
-export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selectedRegions } = {}) {
+export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selectedRegions, includedIds } = {}) {
   const data = dataFor(node);
   const id = text(data.id).trim();
-  if (!id) return false;
+  if (!id || (includedIds && !includedIds.has(id))) return false;
 
   const selected = normaliseLiveTopologyTypes(selectedTypes);
   const type = getLiveTopologyNodeType(node);
