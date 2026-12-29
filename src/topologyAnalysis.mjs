@@ -16,12 +16,19 @@ export function indexTopology(graph) {
   return neighbors;
 }
 
-function traverse(index, start, { directed, excluded, end } = {}) {
+function traverse(index, start, { directed, excluded, end, maxDepth = Infinity } = {}) {
   const previous = new Map();
   if (!index.has(start) || start === excluded) return previous;
   const queue = [start];
   previous.set(start, null);
+  let depth = 0;
+  let nextLevel = 1;
   for (let i = 0; i < queue.length; i++) {
+    if (i === nextLevel) {
+      depth++;
+      nextLevel = queue.length;
+    }
+    if (depth >= maxDepth) break;
     const from = queue[i];
     if (from === end) break;
     for (const step of index.get(from)) {
@@ -31,6 +38,11 @@ function traverse(index, start, { directed, excluded, end } = {}) {
     }
   }
   return previous;
+}
+
+// Include the anchor and follow recorded relationships in either direction.
+export function neighborhoodIds(graph, anchor, hops) {
+  return new Set(traverse(indexTopology(graph), anchor, { maxDepth: hops }).keys());
 }
 
 export function tracePath(index, start, end, directed) {

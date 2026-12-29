@@ -12,6 +12,17 @@ The app uses an Electron shell, a Vite and React interface, and a Rust companion
 
 Choose an AWS profile and up to 50 regions, then select **Scan AWS**. At most three regions are scanned at once. Search matches resource names, IDs, types, and returned details. Service-type and region filters narrow the graph without resetting its pan or zoom. Use the mouse wheel to zoom around the pointer, drag empty canvas space to pan, drag a resource toward a canvas edge to reveal more space, and use **Fit** to show the full graph. Short connection captions appear where they fit; hover over or select a connection to read its full label.
 
+### Explore a topology
+
+On desktop, choose **Explore sample topology** to try a fictional web application without an AWS scan. The web build opens this sample automatically. Its 11 resources use the profile `awsome-sample` and synthetic IDs. The sample never goes into saved scans or scan comparisons. On desktop, reopen **Scan sources** to scan AWS or load a saved scan.
+
+- **Topology overview** shows visible resource and connection counts. The breakdown lists totals by resource type across the whole scan. Select one or more types to filter Canvas and Inventory. Close resource details to return to the overview.
+- **Focus connections** starts with a selected resource and its direct neighbors. Choose **2 hops** to include neighbors of those neighbors. Both directions count. This follows recorded configuration links and makes no claim about reachability.
+- **Pin** adds a resource to the overview for this scan. Choose **Pinned** to show only the shortlist. Pins survive switching views and clearing filters. Loading another scan or restarting clears them.
+- **Export** saves all matching resources as CSV or the filtered diagram as PNG, including matches outside the viewport. PNGs use the current theme and node positions and identify sample or filtered views. Both formats can contain resource names.
+
+Starting a focus or pinned view replaces existing filters. You can then narrow it by search, type, or region. **Clear filters** restores the full graph. **Analyze** and **Plan from full scan** always use the full topology.
+
 ### Inventory coverage
 
 Live discovery is limited to the regional resources below; it is not a complete inventory of every AWS service.
@@ -52,7 +63,7 @@ To review topology changes, use **File → Duplicate architecture**, edit the co
 
 To make a plan from a live or saved scan, select **Plan from full scan**. This includes importable resources hidden by filters. When an existing architecture is open, **Create new architecture** keeps it in the library and creates a separate plan from the scan. You can also add to the current architecture, replace its canvas, or cancel. Adding to an existing plan skips resources and connections with matching source identities. Imported nodes retain their source resource, profile, region, and provenance, including the captured Availability Zone of registered IP targets. Older IP target imports without zone information are preserved when a new verified registration is added. Editing the plan leaves the saved scan intact.
 
-To plan from your search, resource-type, or region filters, select **Plan from filtered results** next to **Export filtered CSV** in Canvas or Inventory. This includes supported matches across all Inventory pages and connections whose two endpoints are imported. The same architecture choices apply.
+To plan from a search, type, region, focus, or pinned view, select **Plan from filtered results** in Canvas or Inventory. This includes supported matches across all Inventory pages and connections whose two endpoints are imported. The same architecture choices apply.
 
 Invalid or unsupported JSON imports are rejected with an explanation. Importing a document whose ID already exists asks before replacing it. Deleting a saved architecture requires confirmation.
 
