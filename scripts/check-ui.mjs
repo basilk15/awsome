@@ -128,7 +128,32 @@ async function topology() {
   await page.getByText('Export', { exact: true }).click();
   const png = await download('Export filtered PNG');
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  await page.getByText('Export', { exact: true }).click();
+  const topology = await download('Filtered topology JSON');
+  const saved = JSON.parse(topology.toString());
+  assert.equal(saved.graph.nodes.length, 3);
+  assert.equal(saved.view.pins.length, 1);
+  assert.equal(saved.view.layout, 'horizontal');
   await click('Clear filters');
+  // Keep Playwright's native picker interception active between the
+  // mouse-opened picker and the keyboard shortcut.
+  let pickerCount = 0;
+  page.on('filechooser', () => pickerCount++);
+  await page.getByRole('button', { name: /^Choose topology/ }).click();
+  const [fileChooser] = await Promise.all([page.waitForEvent('filechooser'), click('Open topology JSON')]);
+  await fileChooser.setFiles({ name: 'filtered.json', mimeType: 'application/json', buffer: topology });
+  await text('Sample file');
+  await text('Filtered topology file');
+  await page.getByText('Export', { exact: true }).click();
+  const reopened = JSON.parse((await download('Filtered topology JSON')).toString());
+  assert.deepEqual(reopened.view, saved.view);
+  assert.deepEqual(reopened.graph.nodes, saved.graph.nodes);
+  const [badFile] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  await badFile.setFiles({ name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{') });
+  await text('Could not open topology. This file is not valid JSON.');
+  assert.equal(pickerCount, 2);
+  await click('Dismiss error');
+  await text('Filtered topology file');
   await page.getByRole('button', { name: /^Choose topology/ }).click();
   await page.getByRole('button', { name: /Regional replicas/ }).click();
   await click('Analyze');
@@ -223,7 +248,7 @@ async function planning() {
   assert.equal(await cards.count(), 1);
   await click('Undo');
   assert.equal(await cards.count(), 3);
-  await page.locator('input[type=file]').setInputFiles({
+  await page.locator('input[accept*="awsome.json"]').setInputFiles({
     name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{broken')
   });
   await page.getByRole('alert').waitFor();

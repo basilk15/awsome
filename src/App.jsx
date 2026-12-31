@@ -2,7 +2,7 @@ import FilterDialog from './FilterDialog.jsx';
 import { loadViews, MAX_VIEW_QUERY, toggleChoice } from './savedViews.mjs';
 import { downloadBlob } from './download.mjs';
 import { centerNodes } from './planning/selection.mjs';
-import PlanningWorkspace from './PlanningWorkspace.jsx';
+import { MAX_TOPOLOGY_BYTES, parseTopologyFile, serializeTopologyFile } from './topologyFile.mjs';
 import { PLANNING_SERVICES, planningServiceByKey } from './planning/services.mjs';
 import { DEFAULT_PLANNING_ZOOM, hasPlanningWork, normalizePlanningDocument } from './planningDocument.mjs';
 import { convertLiveTopologyToPlan, mergePlanningGraphs } from './planning/liveTopology.mjs';
@@ -15,7 +15,7 @@ import TopologyAnalysis from './TopologyAnalysis.jsx';
 import ResourceDetails from './ResourceDetails.jsx';
 import ResourceInventory from './ResourceInventory.jsx';
 import { connectionCounts, inventoryResourceId, relationshipCsv, resourceInventoryCsv, resourceInventoryRows, visitResource } from './resourceInventory.mjs';
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSnapshotComparison, formatSavedScanTime, savedScanComparisonIssue, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
 import ScanHistory from './ScanHistory.jsx';
 import SnapshotComparison from './SnapshotComparison.jsx';
@@ -29,6 +29,8 @@ import { topologyPng } from './topologyPng.mjs';
 import { canShowLiveEdgeLabel, getKeyboardZoomDirection, getLiveCanvasAutoPanDelta, getLiveEdgeDisplayLabel } from './liveCanvas.mjs';
 import { filterLiveTopologyGraph, getLiveTopologyNodeType } from './liveTopologyFilter.mjs';
 import usePlanningDocument from './usePlanningDocument';
+
+const PlanningWorkspace = lazy(() => import('./PlanningWorkspace.jsx'));
 
 const logo = import.meta.env.BASE_URL + 'assets/awsome.svg';
 const SERVICE_MAP = {
@@ -158,6 +160,7 @@ export default function App() {
   const [showLabels, setShowLabels] = useState(false);
   const [layout, setLayout] = useState('reset');
   const originalLayout = useRef(null);
+  const topologyFileRef = useRef(null);
   const exportMenuRef = useRef(null);
   const inspectorRef = useRef(null);
   const [theme, setTheme] = useState(() => {
@@ -229,8 +232,10 @@ export default function App() {
   const compareButtonRef = useRef(null);
   const scanRegions = useMemo(() => normaliseScanRegions(region, additionalRegions), [region, additionalRegions]);
   const sourceBusy = loading || Boolean(snapshotAction);
-  const isSample = topologyContext?.origin === 'sample';
-  const displayedScan = !isSample && topologyContext && {
+  const isFile = topologyContext?.origin === 'file';
+  const isSample = topologyContext?.origin === 'sample' || topologyContext?.sample === true;
+  const topologyTitle = topologyContext?.title || topologyContext?.profile || 'Live topology';
+  const displayedScan = !isSample && !isFile && topologyContext && {
     ...topologyContext, id: currentSnapshotId, capturedAt: Date.parse(topologyContext.loadedAt), graph: topologyGraph
   };
   const { matches: visibleSnapshots, selected: selectedSavedScan } = useMemo(() => savedScanPickerResults(savedScanPicker), [savedScanPicker]);
@@ -484,7 +489,7 @@ export default function App() {
         { selector: 'edge.no-caption', style: { label: '' } },
         { selector: 'edge.connected-hover, edge:selected', style: { width: 2.8, 'line-color': '#7775f0', 'target-arrow-color': '#7775f0' } }
       ],
-      layout: sample || previous ? { name: 'preset', fit: false } : {
+      layout: previous || nodes.every(node => node.position) ? { name: 'preset', fit: false } : {
         name: 'breadthfirst', directed: true, animate: false, fit: false, spacingFactor: 1.2,
         // Breadthfirst uses the larger node dimension for both axes. Cards
         // are wide, so bring rows closer while leaving room for edge labels.
@@ -812,9 +817,9 @@ export default function App() {
     setSourcesOpen(false);
     setCollapsed(false);
     setExpanded(false);
-    setShowLabels(context.origin !== 'sample');
-    setLayout('reset');
-    setPins(new Set());
+    setShowLabels(context.showLabels ?? (context.origin !== 'sample'));
+    setLayout(context.layout || 'reset');
+    setPins(new Set(context.pins || []));
     setPinnedOnly(false);
     setFocus(null);
     setResultScope(null);
@@ -842,6 +847,25 @@ export default function App() {
     setResourceCounts(counts);
     return { nodes, edges, warnings };
   }, []);
+
+  const openTopologyFile = event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    runSnapshotAction('import', async () => {
+      try {
+        if (file.size > MAX_TOPOLOGY_BYTES) throw new Error('Choose a topology file up to 32 MB.');
+        const { graph, context } = parseTopologyFile(await file.text());
+        showTopology(graph, context);
+        goToView('canvas');
+        setComparison(null);
+        setStatus('');
+        setError(current => current === window.awsomeMigrationWarning ? current : '');
+      } catch (err) {
+        setError(`Could not open topology. ${err.message}`);
+      }
+    });
+  };
 
   const openSample = useCallback((id) => {
     const { graph, context } = sampleTopology(id);
@@ -1138,12 +1162,25 @@ export default function App() {
   const exportImage = async () => {
     setExporting(true);
     try {
-      const blob = await topologyPng(cyInstanceRef.current, { dark: theme === 'dark', sample: isSample, filtered: hasLiveFilters });
+      const blob = await topologyPng(cyInstanceRef.current, { dark: theme === 'dark', sample: isSample, filtered: hasLiveFilters || topologyContext.filtered });
       download(blob, isSample ? 'awsome-sample-topology.png' : 'awsome-topology.png');
     } catch (err) {
       setError(`Could not export PNG: ${err.message}`);
     } finally {
       setExporting(false);
+    }
+  };
+
+  const exportTopologyFile = () => {
+    try {
+      const json = serializeTopologyFile(filteredTopologyGraph, topologyContext, {
+        position: id => ({ ...cyInstanceRef.current.getElementById(id).position() }),
+        pins, layout, showLabels, filtered: hasLiveFilters
+      });
+      download(new Blob([json], { type: 'application/json' }),
+        hasLiveFilters || topologyContext.filtered ? 'awsome-filtered-topology.json' : 'awsome-topology.json');
+    } catch (err) {
+      setError(`Could not export topology. ${err.message}`);
     }
   };
 
@@ -1183,8 +1220,8 @@ export default function App() {
     const exampleEnd = topologyContext?.example === 'regional' ? 4 : topologyGraph.nodes.length - 1;
     setAnalysisSelection({
       view,
-      start: start || (isSample ? topologyGraph.nodes[0].data.id : ''),
-      end: end || (!start && isSample && view === 'path' ? topologyGraph.nodes[exampleEnd].data.id : '')
+      start: start || (isSample ? topologyGraph.nodes[0]?.data.id || '' : ''),
+      end: end || (!start && isSample && view === 'path' ? topologyGraph.nodes[exampleEnd]?.data.id || '' : '')
     });
     goToView('analysis');
   };
@@ -1280,6 +1317,11 @@ export default function App() {
         setCommandsOpen(true);
         return;
       }
+      if (mode === 'live' && (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        if (!sourceBusy) topologyFileRef.current?.click();
+        return;
+      }
       if (mode === 'live' && !sourceBusy && liveView !== 'analysis' && (event.metaKey || event.ctrlKey)
         && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
@@ -1304,6 +1346,8 @@ export default function App() {
   }, [mode, expanded, liveView, sourceBusy]);
 
   const actions = commandsOpen && [
+    ...(mode === 'live' && !sourceBusy ? [{ title: 'Open topology JSON', icon: 'upload', shortcut: 'Ctrl O',
+      run: () => topologyFileRef.current?.click() }] : []),
     { title: 'Open topology canvas', icon: 'network', run: () => goToView('canvas') },
     { title: 'Browse resource inventory', icon: 'list', run: () => goToView('inventory') },
     { title: 'Analyze topology', icon: 'route', run: () => analyze('path') },
@@ -1373,13 +1417,18 @@ export default function App() {
           <button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>
         </div>
       </header>
-      {mode === 'planning' ? <div className={styles.modeStage}><PlanningWorkspace planning={planning} pendingFit={pendingFit} /></div> : null}
+      {mode === 'planning' && <div className={styles.modeStage}>
+        <Suspense fallback={<p role="status">Opening planner…</p>}>
+          <PlanningWorkspace planning={planning} pendingFit={pendingFit} />
+        </Suspense>
+      </div>}
+      <input ref={topologyFileRef} type="file" hidden accept=".json,application/json" aria-label="Open topology file" onChange={openTopologyFile} />
       <div className={styles.modeStage} hidden={mode !== 'live'}>
       <div className={styles.workspaceHeading}>
         <div className={styles.topologyTitle}>
           <h1>
-            <Popover label={`Choose topology, ${isSample ? topologyContext.title : topologyContext?.profile || 'Live topology'}`} disabled={sourceBusy} className={styles.sourceTrigger}
-              trigger={<>{isSample ? topologyContext.title : topologyContext?.profile || 'Live topology'} <Icon name="chevronDown" size={19}/></>}>
+            <Popover label={`Choose topology, ${topologyTitle}`} disabled={sourceBusy} className={styles.sourceTrigger}
+              trigger={<>{topologyTitle} <Icon name="chevronDown" size={19}/></>}>
               {close => <>
                 <strong>Sample topologies</strong>
                 {examples.map(item => <button type="button" key={item.id} aria-pressed={item.id === topologyContext?.example}
@@ -1387,14 +1436,18 @@ export default function App() {
                   <Icon name={item.icon} size={19}/><div>{item.title}<small>{item.description}</small></div>
                   {item.id === topologyContext?.example && <Icon name="check"/>}
                 </button>)}
-                {hasDesktop && <><hr/><button type="button" onClick={() => { close(); setSourcesOpen(true); }}>
+                <hr/>
+                <button type="button" onClick={() => { close(); topologyFileRef.current?.click(); }}>
+                  <Icon name="upload" size={19}/> Open topology JSON
+                </button>
+                {hasDesktop && <><button type="button" onClick={() => { close(); setSourcesOpen(true); }}>
                   <Icon name="cloud" size={19}/> AWS profiles and saved scans
                 </button></>}
               </>}
             </Popover>
           </h1>
           {topologyContext && <>
-            <span className={styles.sourceBadge}>{isSample ? 'Sample' : topologyContext.origin === 'saved' ? 'Saved scan' : 'AWS scan'}</span>
+            <span className={styles.sourceBadge}>{isFile ? (isSample ? 'Sample file' : 'Topology file') : isSample ? 'Sample' : topologyContext.origin === 'saved' ? 'Saved scan' : 'AWS scan'}</span>
             <span><Icon name="globe" size={15} />{topologyRegions.length > 1 ? topologyRegions.length + ' regions' : topologyContext.region}</span>
             {!isSample && <span>{new Date(topologyContext.loadedAt).toLocaleString()}</span>}
           </>}
@@ -1423,6 +1476,9 @@ export default function App() {
               <button type="button" disabled={sourceBusy || readyGraph !== topologyGraph || !inventoryRows.length || exporting} onClick={exportImage}>
                 <Icon name="image" />{exporting ? 'Preparing PNG…' : hasLiveFilters ? 'Export filtered PNG' : 'Export PNG'}
               </button>
+              <button type="button" disabled={sourceBusy || readyGraph !== topologyGraph || !inventoryRows.length} onClick={exportTopologyFile}>
+                <Icon name="network" />{hasLiveFilters || topologyContext.filtered ? 'Filtered topology JSON' : 'Topology JSON'}
+              </button>
               <button type="button" onClick={exportVisibleResources} disabled={sourceBusy || !inventoryRows.length}>
                 <Icon name="list" />{hasLiveFilters ? 'Export filtered CSV' : 'Export CSV'}
               </button>
@@ -1438,7 +1494,7 @@ export default function App() {
             </button>}
             <button className={hasLiveFilters && !analysisActive ? styles.secondaryBtn : styles.primaryBtn} type="button"
               disabled={sourceBusy} onClick={() => openTopologyInPlanning('full')}>
-              <Icon name="grid" />Plan from full scan
+              <Icon name="grid" />{isFile ? 'Plan from file' : 'Plan from full scan'}
             </button>
           </>}
         </div>
@@ -1483,12 +1539,15 @@ export default function App() {
           </div>
         </details>
       </div>
-      {error ? <div className={styles.errorBanner} role="alert"><Icon name="info" size={17} /><p>{error}</p></div> : null}
+      {error ? <div className={styles.errorBanner} role="alert"><Icon name="info" size={17} /><p>{error}</p><button type="button" aria-label="Dismiss error" onClick={() => setError('')}><Icon name="close"/></button></div> : null}
       {!analysisActive && unsupportedFilteredGraph === filteredTopologyGraph ? (
         <div className={styles.errorBanner} role="alert"><Icon name="info" size={17} /><p>None of the resources matching the current filters can be imported into the planner.</p></div>
       ) : null}
       {snapshotStale && !loading && topologyContext ? <div className={styles.warningBanner} role="status"><Icon name="info" size={17} /><div><strong>Showing a previous snapshot</strong><p>The latest load failed. This graph still shows {topologyContext.profile} in {topologyContext.region} from {new Date(topologyContext.loadedAt).toLocaleString()}.</p></div></div> : null}
-      {topologyWarnings.length ? <section className={styles.warningBanner} role="status" aria-live="polite" aria-label="Incomplete AWS inventory warnings"><Icon name="info" size={17} /><div><strong>{snapshotStale ? 'Previous snapshot had incomplete inventory' : 'Topology loaded with incomplete inventory'}</strong><p>Some AWS resources could not be read. The displayed topology includes all successfully discovered resources.</p><ul>{topologyWarnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></div></section> : null}
+      {topologyContext?.filtered ? <section className={styles.warningBanner} role="status">
+        <Icon name="info" size={17}/><div><strong>Filtered topology file</strong>
+        <p>This file contains the resources and connections visible at export. It cannot confirm whether other resources exist.</p></div>
+      </section> : topologyWarnings.length ? <section className={styles.warningBanner} role="status" aria-live="polite" aria-label="Incomplete AWS inventory warnings"><Icon name="info" size={17} /><div><strong>{snapshotStale ? 'Previous snapshot had incomplete inventory' : 'Topology loaded with incomplete inventory'}</strong><p>Some AWS resources could not be read. The displayed topology includes all successfully discovered resources.</p><ul>{topologyWarnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></div></section> : null}
       {!analysisActive && topologyRegions.length > 1 && <div className={styles.regionFilterBar} role="group" aria-label="Filter topology by region">
         <span>Regions</span>
         <button type="button" aria-pressed={!selectedLiveRegions.length} onClick={() => setSelectedLiveRegions([])}>All</button>
@@ -1648,7 +1707,7 @@ export default function App() {
         >
           <span className={styles.dialogIcon}><Icon name="layers" size={20} /></span>
           <h2 id="import-plan-title">{{
-            full: 'Plan from full scan',
+            full: isFile ? 'Plan from file' : 'Plan from full scan',
             filtered: 'Plan from filtered results',
             path: 'Plan from traced path'
           }[pendingPlanImport.scope]}</h2>
