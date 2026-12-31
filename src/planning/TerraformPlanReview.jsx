@@ -1,3 +1,4 @@
+import { downloadBlob } from '../download.mjs';
 import { useEffect, useId, useRef, useState } from 'react';
 import styles from '../../styles/Home.module.css';
 import { serializeTerraformChangeSummary } from './terraformPlan.mjs';
@@ -40,12 +41,7 @@ export default function TerraformPlanReview({ review, onFinish, onClose }) {
 
   const exportChangeSummary = () => {
     const json = serializeTerraformChangeSummary(review);
-    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'awsome-terraform-change-summary.json';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBlob(new Blob([json], { type: 'application/json' }), 'awsome-terraform-change-summary.json');
   };
 
   return <dialog ref={dialogRef} className={`${styles.importDialog} ${styles.terraformReview}`}

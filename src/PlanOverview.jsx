@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH, PLANNING_CANVAS_SIZE as size } from './planning/liveTopology.mjs';
 import styles from '../styles/Home.module.css';
 
-export default function PlanOverview({ canvasRef, nodes, selectedId, zoom, pan, onPan }) {
+export default function PlanOverview({ canvasRef, nodes, selection, zoom, pan, onPan }) {
   const overviewRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
@@ -45,7 +45,7 @@ export default function PlanOverview({ canvasRef, nodes, selectedId, zoom, pan, 
       event.currentTarget.querySelector('summary').focus();
       event.currentTarget.open = false;
     }}>
-    <summary>Plan overview</summary>
+    <summary>Minimap</summary>
     {open && <button type="button" className={styles.overviewMap} aria-label="Center plan view. Use arrow keys to pan."
       onKeyDown={navigate} onClick={event => {
         const rect = event.currentTarget.querySelector('svg').getBoundingClientRect();
@@ -54,7 +54,7 @@ export default function PlanOverview({ canvasRef, nodes, selectedId, zoom, pan, 
       }}>
       <svg viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
         {nodes.map(node => <rect key={node.id} x={node.x} y={node.y} width={node.width || DEFAULT_NODE_WIDTH}
-          height={node.height || DEFAULT_NODE_HEIGHT} rx="12" fill={node.id === selectedId ? 'var(--accent)' : 'var(--muted)'} />)}
+          height={node.height || DEFAULT_NODE_HEIGHT} rx="12" fill={selection.has(node.id) ? 'var(--accent)' : 'var(--muted)'} />)}
         <rect x={-pan.x / zoom} y={-pan.y / zoom} width={viewport.width / zoom} height={viewport.height / zoom}
           fill="var(--accent)" fillOpacity=".12" stroke="var(--accent)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>

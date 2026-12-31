@@ -1,3 +1,4 @@
+import { downloadBlob } from './download.mjs';
 import { useMemo, useState } from 'react';
 import { snapshotChangeCount, snapshotChangeFields, snapshotUncertainCount } from './liveSnapshots.mjs';
 import styles from '../styles/Home.module.css';
@@ -89,12 +90,7 @@ export default function SnapshotComparison({ comparison, headingRef, onClose }) 
       excludedUncertain: { resources: diff.nodes.uncertain.length, relationships: diff.edges.uncertain.length },
       changes: groups
     };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'awsome-snapshot-comparison.json';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'awsome-snapshot-comparison.json');
   }
   return <section className={styles.comparisonPanel} aria-labelledby="scan-comparison-title">
     <header className={styles.comparisonHeader}>

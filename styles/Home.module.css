@@ -294,13 +294,13 @@
 .planningZoom { display: inline-flex; align-items: center; gap: 6px; }
 .planningZoom > button { min-height: 32px; padding-inline: 7px; }
 .planningZoom > span { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-.planningCanvas { position: relative; flex: 1; min-height: 310px; overflow: clip; background: var(--canvas-surface); isolation: isolate; cursor: grab; }
+.planningCanvas { position: relative; flex: 1; min-height: 160px; touch-action: none; overflow: clip; background: var(--canvas-surface); isolation: isolate; cursor: grab; }
 .planningCanvasPanning { cursor: grabbing; user-select: none; }
 .planningCanvasDrawing .planningNode, .planningCanvasDrawing .planningNode:active { cursor: crosshair; }
 .planningCanvasDrawing .nodeResizeHandle { display: none; }
 .planningCanvasSurface { position: absolute; z-index: 0; top: 0; left: 0; width: 3000px; height: 3000px; transform: translate(var(--canvas-pan-x, 0px), var(--canvas-pan-y, 0px)) scale(var(--canvas-zoom)); transform-origin: top left; transition: transform 140ms ease-out; will-change: transform; }
 .planningCanvasPanning .planningCanvasSurface { transition: none; }
-.canvasGrid { position: absolute; z-index: -1; inset: 0; pointer-events: none; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px); background-size: 20px 20px; }
+.canvasGrid { background-position: -10px -10px; position: absolute; z-index: -1; inset: 0; pointer-events: none; background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px); background-size: 20px 20px; }
 .connectionLayer { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
 .connectionLayer line { stroke: #5f91d4; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 5 4; marker-end: url("#planning-arrow"); }
 .connectionLayer marker path { fill: #5f91d4; }
@@ -323,7 +323,7 @@
 .planningEmpty > span { display: inline-grid; width: 52px; height: 52px; place-items: center; color: var(--accent-ink); border: 1px solid var(--line); border-radius: 14px; background: var(--accent-soft); }
 .planningEmpty h2 { margin: 12px 0 6px; color: var(--ink); font: 730 22px/1.25 var(--font-display); letter-spacing: -.028em; }
 .planningEmpty p { margin: 0; font-size: 14px; line-height: 1.55; text-wrap: pretty; }
-.planningNode { position: absolute; z-index: 2; display: flex; align-items: center; min-width: 126px; min-height: 68px; gap: var(--node-content-gap, 10px); padding: var(--node-content-padding, 11px); overflow: hidden; color: #24364c; border: 1.5px solid #c8d6e5; border-radius: 9px; background: #fff; box-shadow: 0 4px 12px rgba(30,53,82,.1); cursor: grab; text-align: left; font: inherit; touch-action: none; transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
+.planningNode { position: absolute; z-index: 2; display: flex; align-items: center; min-width: 126px; min-height: 68px; overflow: hidden; color: #24364c; border: 1.5px solid #c8d6e5; border-radius: 9px; background: #fff; box-shadow: 0 4px 12px rgba(30,53,82,.1); cursor: grab; text-align: left; font: inherit; touch-action: none; transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
 .planningNode:hover { border-color: #7ca8e6; box-shadow: 0 6px 17px rgba(30,78,137,.16); transform: translateY(-1px); }
 .planningNode:active { cursor: grabbing; }
 .planningNode .serviceIcon { width: var(--node-icon-size, 42px); height: var(--node-icon-size, 42px); border-radius: var(--node-icon-radius, 8px); }
@@ -333,7 +333,7 @@
 .planningNodeDragging, .planningNodeDragging:hover { cursor: grabbing; transform: none; transition: none; }
 .planningNodeSelected { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59,130,246,.17), 0 6px 17px rgba(30,78,137,.15); }
 .planningNodeSource { border-color: #16a26e; box-shadow: 0 0 0 3px rgba(22,162,110,.17), 0 6px 17px rgba(30,78,137,.15); }
-.planningNode:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.planningNode:has(.nodeHitArea:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
 .planningNodeTarget, .planningNodeTarget:hover { border-color: #0b9b61; box-shadow: 0 0 0 4px rgba(18, 172, 105, .23), 0 6px 17px rgba(30,78,137,.15); }
 .nodeResizeHandle { position: absolute; right: 2px; bottom: 2px; display: grid; width: 25px; height: 25px; place-items: center; color: #7391b5; border-radius: 5px; cursor: nwse-resize; opacity: .45; touch-action: none; transition: color .15s ease, background .15s ease, opacity .15s ease; }
 .planningNode:hover .nodeResizeHandle, .planningNodeSelected .nodeResizeHandle, .nodeResizeHandle:focus-visible { color: #2563eb; background: #eef5ff; opacity: 1; }
@@ -1779,4 +1779,174 @@
 @media (max-width: 760px) {
   .workspace.expanded { display: flex; flex-direction: column; overflow: auto; }
   .expanded .graphPanel { flex: 1 0 460px; }
+}
+/* Planner */
+.appShell .planningToolbar { padding: 7px 0 9px; }
+.planningToolbar h1 { font-size: 25px; letter-spacing: -.045em; }
+.planningLayout { gap: 15px; }
+.planningLayout :is(.servicePalette, .planningCanvasPanel, .planningInspector) { border-radius: 13px; }
+.planningLayout[data-palette-hidden=true] { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 761px) {
+  .planningLayout:has(> .planningInspector) { grid-template-columns: var(--palette-width) minmax(0, 1fr) clamp(228px, 20vw, 300px); }
+  .planningLayout[data-palette-hidden=true]:has(> .planningInspector) { grid-template-columns: minmax(0, 1fr) clamp(228px, 20vw, 300px); }
+}
+.planningCanvasPanel { container-type: inline-size; }
+.canvasTitle { flex: 1 1 194px; }
+.canvasTitle input { width: auto; min-width: 90px; flex: 1; max-width: 300px; border-color: transparent; padding: 6px 4px; }
+.canvasTitle small { border-radius: 6px; white-space: nowrap; padding: 4px 7px; font-weight: 550; }
+.canvasTitle .panelToggle { transform: scaleX(-1); }
+.panelToggle { display: inline-grid; place-items: center; border-radius: 7px; background: transparent; border: none; width: 28px; height: 32px; cursor: pointer; color: var(--muted); }
+.panelToggle:hover { background: var(--surface-subtle); color: var(--accent); }
+.panelToggle svg { color: inherit; }
+.planningCanvasTop { gap: 6px; min-height: 58px; padding: 8px 10px; }
+.canvasMeta { gap: 6px; }
+.canvasMeta .secondaryBtn { padding: 0 9px; gap: 6px; font-weight: 580; font-size: 12px; min-height: 34px; }
+.appShell .planningToolSwitch { background: var(--surface-subtle); border: 1px solid var(--line); border-radius: 9px; }
+.appShell .planningToolSwitch button { min-height: 30px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.appShell .planningToolSwitch button:hover { color: var(--ink); background: var(--panel); }
+.planningToolSwitch .planningToolActive { box-shadow: 0 1px 3px #1520430c; }
+.planningZoom { gap: 1px; }
+.planningZoom > .quietBtn { min-width: 26px; min-height: 26px; padding: 0 4px; }
+.planningZoom > span { min-width: 40px; text-align: center; font-weight: 600; color: var(--ink); }
+.connectionHelper { gap: 10px; }
+.connectionHelper > span { flex: 1; }
+.connectionHelper label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.connectionHelper input { vertical-align: middle; }
+.planOverview { white-space: nowrap; }
+.connectionLayer line { stroke: #98a3c1; stroke-dasharray: none; }
+.connectionLayer marker path { fill: #98a3c1; }
+.connectionCaption { font: 550 12px/18px var(--font-ui); }
+.planningCanvas .planningNode { border-color: var(--control-line); border-radius: 11px; box-shadow: 0 2px 6px #1924400a; color: var(--ink); background: var(--panel); }
+.planningCanvas .planningNode:hover { transform: none; border-color: var(--accent); }
+.planningCanvas .planningNode.planningNodeSelected { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.planningCanvas .planningNode:is(.planningNodeSource, .planningNodeTarget) { border-color: #13b887; box-shadow: 0 0 0 3px #17b48922; }
+.planningNodeLabel { margin-right: 6px; }
+.noteMark { position: absolute; top: 5px; right: 6px; color: var(--accent); }
+.planningFeedback { font-size: 13px; min-height: 32px; padding: 7px 12px; overflow-wrap: anywhere; }
+.serviceList { padding: 0 8px 10px; gap: 3px; grid-template-columns: minmax(0,1fr); }
+.paletteItem { display: flex; min-width: 0; align-items: center; border-radius: 8px; }
+.paletteItem:hover, .paletteItem:focus-within { background: var(--surface-subtle); }
+.paletteItem .serviceCard { flex: 1; min-width: 0; padding: 6px; border: 0; }
+.paletteItem .serviceCard:hover { background: transparent; }
+.paletteItem > button:last-child { background: transparent; border: none; color: var(--muted); padding: 5px 7px; cursor: pointer; opacity: .55; border-radius: 5px; }
+.paletteItem > button:last-child:is(:hover, :focus-visible, [aria-pressed=true]) { color: #e39200; opacity: 1; }
+.paletteItem > button:last-child[aria-pressed=true] svg { fill: #ffc349; }
+.appShell .serviceIcon { border: 0; background: color-mix(in srgb, var(--service-color) 8%, var(--panel)); }
+.appShell .serviceIcon img { width: 100%; height: 100%; mix-blend-mode: normal; }
+.categoryPicker select, .servicePalette .searchBox input { font-size: 13px; }
+.appShell .paletteResizeHandle { width: 11px; height: 64px; background: transparent; border: 0; color: var(--control-line); box-shadow: none; right: -14px; }
+.paletteResizeHandle > svg { display: none; }
+.paletteResizeHandle::before { content: ''; height: 28px; width: 3px; background: currentColor; border-radius: 4px; }
+.appShell .paletteResizeHandle:hover { color: var(--accent); }
+.plannerStart { position: absolute; inset: 0; margin: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; text-align: center; padding: 20px; overflow: auto; cursor: default; pointer-events: none; }
+.plannerStart h2 { font: 730 25px/1.25 var(--font-display); letter-spacing: -.04em; margin: 0; }
+.plannerStart p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 8px 0; }
+.plannerStart p[role=alert] { color: var(--danger-ink); }
+.plannerStart button { pointer-events: auto; }
+.plannerStart .actionsGroup { justify-content: center; margin: 22px auto 0; gap: 10px; }
+.plannerStart .templateChoices { width: min(100%, 680px); }
+.templateDialog.importDialog { width: min(870px, calc(100% - 32px)); border-radius: 16px; padding: 24px; }
+.templateDialog .analysisField { margin-block: 14px; }
+.templateChoices { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 12px; }
+.templateChoice { min-width: 0; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 3px 10px #10153108; }
+.templateChoice:hover { background: var(--panel); box-shadow: 0 4px 16px #3433c912; }
+.templateChoice strong { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-size: 14px; letter-spacing: -.02em; }
+.templateChoice strong svg { color: var(--muted); flex-shrink: 0; }
+.templateChoice:hover strong, .templateChoice:hover strong svg { color: var(--accent); }
+.templatePreview { display: block; position: relative; width: 100%; height: 92px; border-radius: 8px; background: var(--surface-subtle); }
+.templatePreview svg { display: block; stroke: var(--muted); stroke-opacity: .65; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.templatePreview > span { position: absolute; transform: translate(-50%, -50%); }
+.templatePreview .serviceIcon { width: 32px; height: 32px; box-shadow: 0 0 0 3px var(--panel), 0 3px 9px #17214714; }
+.planningInspector { overflow-wrap: anywhere; }
+.planningInspector h2 { font-size: 17px; color: var(--ink); margin-top: 0; }
+.planSummary > div { display: flex; gap: 14px; border-bottom: 1px solid var(--line); padding: 8px 0 16px; }
+.planSummary > div > span { flex: 1; font-size: 12px; color: var(--muted); }
+.planSummary > div strong { display: block; font-weight: 660; color: var(--ink); font-size: 24px; }
+.planSummary select { font-size: 13px; margin: 14px 0 8px; }
+.planSummary button { display: flex; align-items: center; gap: 9px; padding: 8px 6px; width: 100%; text-align: left; color: var(--ink); font-size: 13px; background: none; border: 0; border-radius: 8px; cursor: pointer; }
+.planSummary button:hover { background: var(--surface-subtle); color: var(--accent); }
+.planSummary button > span:nth-child(2) { display: grid; flex: 1; min-width: 0; gap: 3px; }
+.planSummary button :is(small, strong) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.planSummary button strong { font-weight: 610; }
+.planSummary button small { color: var(--muted); font-size: 11px; }
+.planSummary button svg { color: var(--accent); }
+.noteField { display: grid; gap: 6px; font-size: 13px; font-weight: 600; margin: 12px 0; color: var(--muted); }
+.noteField textarea { font: 440 13px/1.5 var(--font-ui); resize: vertical; padding: 8px; background: var(--panel); color: var(--ink); border: 1px solid var(--control-line); border-radius: 8px; min-height: 72px; width: 100%; }
+.noteField textarea:focus { outline: 2px solid var(--accent); }
+.serviceGuide { margin: 16px 0; }
+.serviceGuide summary { font-size: 13px; color: var(--accent); font-weight: 600; cursor: pointer; }
+.serviceGuide p { font-size: 13px; margin-block: 8px; }
+.planningInspector dt { font-size: 12px; font-weight: 550; text-transform: none; letter-spacing: 0; color: var(--muted); }
+.planningInspector dd { font-size: 13px; color: var(--ink); }
+.selectionPanel { display: grid; gap: 10px; }
+.selectionPanel small { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.selectionPanel p, .selectionPanel h2 { margin: 0; }
+@container (max-width: 730px) {
+  .canvasTitle { flex-basis: 100%; }
+  .canvasMeta { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+  .connectionHelper span[role=status] { font-size: 11px; }
+}
+@container (max-width: 580px) {
+  .plannerStart .templateChoices, .connectionHelper span[role=status] { display: none; }
+  .connectionHelper { flex-wrap: wrap; }
+  .connectionHelperDrawing span[role=status] { display: block; flex-basis: 100%; order: 2; }
+  .plannerStart { pointer-events: auto; }
+}
+@media (max-width: 760px) {
+  .templateChoices { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .planningLayout[data-palette-hidden=true] { grid-template-rows: minmax(460px,1fr) auto; }
+}
+@media (max-width: 480px) {
+  .templateChoices { grid-template-columns: minmax(0,1fr); }
+}
+.nodeHitArea {
+  display: flex; align-items: center; gap: var(--node-content-gap, 10px);
+  width: 100%; height: 100%; padding: var(--node-content-padding, 11px);
+  border: 0; background: none; color: inherit; font: inherit; text-align: left;
+  cursor: inherit; user-select: none; touch-action: none;
+}
+.appShell .nodeHitArea:focus-visible { outline: none; }
+.selectionBox {
+  pointer-events: none;
+  position: absolute;
+  z-index: 4;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.comparedNote { display: block; white-space: pre-wrap; }
+.fileActions > div { max-height: calc(100dvh - 235px); overflow: auto; border-radius: 10px; box-shadow: var(--pop-shadow); }
+.templateDialog .templateChoices { margin-top: 0; overflow-y: auto; margin-inline: -6px; padding: 4px 6px; }
+.templateDialog[open] { display: flex; flex-direction: column; }
+.templateDialog .templateChoice { padding: 11px; gap: 7px; }
+.templateDialog .templatePreview { height: 85px; }
+.templateDialog .dialogActions { flex-shrink: 0; }
+.appShell[data-theme="dark"] .planningCanvas .planningNode {
+  background: var(--panel); color: var(--ink); border-color: var(--control-line);
+}
+.appShell[data-theme="dark"] .planningCanvas .planningNode:is(:hover, .planningNodeSelected) { border-color: var(--accent); }
+.appShell[data-theme="dark"] .planningCanvas :is(.planningNodeSource, .planningNodeTarget) { border-color: #5be0a1; }
+@container (max-width: 530px) {
+  .canvasMeta .secondaryBtn > span, .canvasMeta .secondaryBtn > svg:nth-of-type(2) { display: none; }
+  .canvasMeta .secondaryBtn { padding: 0 8px; }
+  .canvasMeta { gap: 3px; }
+  .planningCanvasTop { padding-inline: 7px; }
+  .connectionHelper { gap: 5px; padding-inline: 6px; }
+}
+@container (max-width: 355px) {
+  .planningToolSwitch button > span { display: none; }
+  .planningToolSwitch button { padding-inline: 9px; }
+  .connectionHelper { font-size: 11px; }
+}
+@media (min-width: 761px) and (max-width: 1030px) {
+  .planningLayout:has(> .planningInspector) { grid-template-columns: min(23vw, var(--palette-width)) minmax(0,1fr) minmax(198px, 22vw); }
+  .planningLayout[data-palette-hidden=true]:has(> .planningInspector) { grid-template-columns: minmax(0,1fr) minmax(198px,22vw); }
+  .planningLayout { gap: 10px; }
+  .planningInspector { padding: 12px; }
+}
+@media (max-width: 520px) {
+  .planningLayout:has(> .planningInspector)[data-palette-hidden=true] { grid-template-rows: minmax(460px,1fr) auto; }
+  .planningLayout[data-palette-hidden=true] .plannerStart p { max-width: 230px; }
+  .planningCanvasPanel { min-height: 375px; }
+  .appShell .planningToolbar { padding-block: 4px; }
 }

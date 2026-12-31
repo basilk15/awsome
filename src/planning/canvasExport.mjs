@@ -1,3 +1,6 @@
+import { downloadBlob } from '../download.mjs';
+import { pngDimensions } from '../topologyPng.mjs';
+
 const DEFAULT_NODE_WIDTH = 168;
 const DEFAULT_NODE_HEIGHT = 84;
 const DEFAULT_NODE_COLOR = '#5b6b82';
@@ -49,6 +52,7 @@ function normalizedNodes(document, services) {
     const service = services.get(serviceKey);
     return [{
       id,
+      serviceKey,
       x: finiteNumber(node.x, 0),
       y: finiteNumber(node.y, 0),
       width: Math.max(1, finiteNumber(node.width, DEFAULT_NODE_WIDTH)),
@@ -112,22 +116,35 @@ function edgeEndpoints(source, target) {
   };
 }
 
-function wrapLabel(value, maxLength = 25) {
-  if (value.length <= maxLength) return [value];
-  const words = value.split(/\s+/);
-  const lines = [];
-  let line = '';
-  for (const word of words) {
-    const next = line ? `${line} ${word}` : word;
-    if (next.length > maxLength && line) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = next;
-    }
+
+function truncate(value, width, measure) {
+  if (measure(value) <= width) return value;
+  let result = '';
+  for (const char of value) {
+    if (measure(result + char + '…') > width) break;
+    result += char;
   }
-  if (line) lines.push(line);
-  return lines.slice(0, 2).map((item, index, all) => index === all.length - 1 && lines.length > 2 ? `${item.slice(0, Math.max(0, maxLength - 1))}…` : item);
+  return result.trimEnd() + '…';
+}
+
+function wrapLabel(value, width, measure) {
+  const characters = Array.from(value.replace(/\s+/g, ' '));
+  if (measure(value) <= width) return [value];
+  let line = '';
+  for (const char of characters) {
+    if (measure(line + char) > width) break;
+    line += char;
+  }
+  if (line.includes(' ') && characters[Array.from(line).length] !== ' ') {
+    line = line.slice(0, line.lastIndexOf(' '));
+  }
+  return [line.trim(), truncate(characters.slice(Array.from(line).length).join('').trim(), width, measure)];
+}
+
+function textWidth(weight, size) {
+  const ctx = globalThis.document?.createElement('canvas').getContext('2d');
+  if (ctx) ctx.font = `${weight} ${size}px system-ui,sans-serif`;
+  return value => ctx ? ctx.measureText(value).width : Array.from(value).length * size * .58;
 }
 
 /** Escape untrusted text before placing it in an SVG XML text or title node. */
@@ -158,27 +175,58 @@ export function renderPlanningArchitectureSvg(document, serviceCatalog, options 
   const title = text(options.title, text(document?.name, 'AWS architecture'));
   const background = safeColor(options.background, DEFAULT_BACKGROUND);
 
+  const nameWidth = textWidth(600, 14);
+  const serviceWidth = textWidth(600, 11);
+  const labelWidth = textWidth(500, 12);
   const edgeMarkup = edges.map((edge) => {
     const geometry = edgeEndpoints(nodesById.get(edge.source), nodesById.get(edge.target));
-    const label = edge.label
-      ? `<text class="edge-label" x="${number(geometry.labelX)}" y="${number(geometry.labelY)}" text-anchor="middle">${escapeSvgText(edge.label)}</text>`
+    const available = Math.abs(geometry.x2 - geometry.x1);
+    const width = Math.abs(geometry.y2 - geometry.y1) > 50 ? 160 : Math.max(32, available - 6);
+    const label = edge.label && options.showLabels !== false
+      ? `<text class="edge-label" x="${number(geometry.labelX)}" y="${number(geometry.labelY)}" text-anchor="middle">${escapeSvgText(truncate(edge.label, width, labelWidth))}</text>`
       : '';
     return `<g class="edge"><title>${escapeSvgText(edge.label || `${edge.source} to ${edge.target}`)}</title><line x1="${number(geometry.x1)}" y1="${number(geometry.y1)}" x2="${number(geometry.x2)}" y2="${number(geometry.y2)}" marker-end="url(#planning-export-arrow)"/>${label}</g>`;
   }).join('');
 
+  // Reuse embedded icons even when a service occurs thousands of times.
+  const iconIds = new Map();
+  const iconMarkup = [];
   const nodeMarkup = nodes.map((node) => {
-    const nameLines = wrapLabel(node.name);
-    const firstLineY = node.y + node.height / 2 - (nameLines.length - 1) * 9;
-    const labels = nameLines.map((line, index) => `<tspan x="${number(node.x + 18)}" y="${number(firstLineY + index * 18)}">${escapeSvgText(line)}</tspan>`).join('');
-    return `<g class="node"><title>${escapeSvgText(`${node.name} (${node.serviceName})`)}</title><rect class="node-card" x="${number(node.x)}" y="${number(node.y)}" width="${number(node.width)}" height="${number(node.height)}" rx="12" fill="#ffffff"/><rect class="node-accent" x="${number(node.x)}" y="${number(node.y)}" width="8" height="${number(node.height)}" rx="4" fill="${node.color}"/><text class="service-label" x="${number(node.x + 18)}" y="${number(node.y + 22)}">${escapeSvgText(node.serviceName)}</text><text class="node-label">${labels}</text></g>`;
+    const icon = options.icons?.get(node.serviceKey);
+    const hasIcon = /^data:image\/svg\+xml(?:;base64)?,/.test(icon);
+    if (hasIcon && !iconIds.has(icon)) {
+      const id = `service-${iconIds.size}`;
+      iconIds.set(icon, id);
+      iconMarkup.push(`<image id="${id}" width="36" height="36" href="${escapeSvgText(icon)}"/>`);
+    }
+    const centerY = node.y + node.height / 2;
+    const inset = hasIcon ? 58 : 18;
+    const width = Math.max(20, node.width - inset - 9);
+    const service = serviceWidth(node.serviceName) <= width ? node.serviceName
+      : node.serviceName.replace(/^(?:Amazon|AWS) /, '')
+        .replace('Application Load Balancer', 'ALB').replace('Network Load Balancer', 'NLB')
+        .replace('Load Balancer Target Group', 'Target group').replace('Load Balancer Listener', 'Listener')
+        .replace('Transit Gateway', 'TGW');
+    const nameLines = wrapLabel(node.name, width, nameWidth);
+    const firstLineY = centerY + (nameLines.length === 1 ? 12 : 4);
+    const x = number(node.x + inset);
+    const name = nameLines.map((line, index) =>
+      `<tspan x="${x}" y="${number(firstLineY + index * 17)}">${escapeSvgText(line)}</tspan>`).join('');
+    const accent = hasIcon
+      ? `<use href="#${iconIds.get(icon)}" x="${number(node.x + 12)}" y="${number(centerY - 18)}"/>`
+      : `<rect class="node-accent" x="${number(node.x)}" y="${number(node.y)}" width="8" height="${number(node.height)}" rx="4" fill="${node.color}"/>`;
+    return `<g class="node"><title>${escapeSvgText(`${node.name} (${node.serviceName})`)}</title>` +
+      `<rect class="node-card" x="${number(node.x)}" y="${number(node.y)}" width="${number(node.width)}" height="${number(node.height)}" rx="12" fill="#ffffff"/>` +
+      accent + `<text class="service-label" x="${x}" y="${number(firstLineY - 19)}">${escapeSvgText(truncate(service, width, serviceWidth))}</text>` +
+      `<text class="node-label">${name}</text></g>`;
   }).join('');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${number(bounds.x)} ${number(bounds.y)} ${number(bounds.width)} ${number(bounds.height)}" width="${number(bounds.width)}" height="${number(bounds.height)}" role="img" aria-labelledby="planning-export-title planning-export-description"><title id="planning-export-title">${escapeSvgText(title)}</title><desc id="planning-export-description">Architecture diagram with ${nodes.length} services and ${edges.length} directed connections.</desc><defs><marker id="planning-export-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker><style>.edge line{stroke:#64748b;stroke-width:2;fill:none}.edge-label{font:500 12px system-ui,sans-serif;fill:#475569;paint-order:stroke;stroke:${background};stroke-width:5;stroke-linejoin:round}.node-card{stroke:#cbd5e1;stroke-width:1.25}.service-label{font:600 11px system-ui,sans-serif;fill:#64748b}.node-label{font:600 14px system-ui,sans-serif;fill:#172033}</style></defs><rect x="${number(bounds.x)}" y="${number(bounds.y)}" width="${number(bounds.width)}" height="${number(bounds.height)}" fill="${background}"/>${edgeMarkup}${nodeMarkup}</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${number(bounds.x)} ${number(bounds.y)} ${number(bounds.width)} ${number(bounds.height)}" width="${number(bounds.width)}" height="${number(bounds.height)}" role="img" aria-labelledby="planning-export-title planning-export-description"><title id="planning-export-title">${escapeSvgText(title)}</title><desc id="planning-export-description">Architecture diagram with ${nodes.length} services and ${edges.length} directed connections.</desc><defs>${iconMarkup.join('')}<marker id="planning-export-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker><style>.edge line{stroke:#64748b;stroke-width:2;fill:none}.edge-label{font:500 12px system-ui,sans-serif;fill:#475569;paint-order:stroke;stroke:${background};stroke-width:5;stroke-linejoin:round}.node-card{stroke:#cbd5e1;stroke-width:1.25}.service-label{font:600 11px system-ui,sans-serif;fill:#64748b}.node-label{font:600 14px system-ui,sans-serif;fill:#172033}</style></defs><rect x="${number(bounds.x)}" y="${number(bounds.y)}" width="${number(bounds.width)}" height="${number(bounds.height)}" fill="${background}"/>${edgeMarkup}${nodeMarkup}</svg>`;
 }
 
 export function svgFilename(name) {
   const stem = text(name, 'architecture')
-    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
@@ -202,11 +250,29 @@ export function downloadPlanningSvgArtifact(artifact, browser = globalThis) {
   if (!browser?.document?.createElement || !browser?.URL?.createObjectURL || !browser?.URL?.revokeObjectURL || !browser?.Blob) {
     throw new Error('SVG downloads require browser Blob, URL, and document APIs.');
   }
-  const url = browser.URL.createObjectURL(new browser.Blob([artifact.svg], { type: artifact.mimeType || 'image/svg+xml;charset=utf-8' }));
-  const link = browser.document.createElement('a');
-  link.href = url;
-  link.download = artifact.filename;
-  link.click();
-  browser.setTimeout?.(() => browser.URL.revokeObjectURL(url), 0);
-  return url;
+  return downloadBlob(new browser.Blob([artifact.svg], { type: artifact.mimeType || 'image/svg+xml;charset=utf-8' }), artifact.filename, browser);
+}
+
+// The SVG is self-contained, so the bitmap works offline and has the same
+// geometry as the vector export. The output is capped at 4096 px per side.
+export async function planningPng(artifact) {
+  const url = URL.createObjectURL(new Blob([artifact.svg], { type: artifact.mimeType }));
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const { maxWidth, maxHeight } = pngDimensions({ w: image.naturalWidth, h: image.naturalHeight });
+    const canvas = document.createElement('canvas');
+    canvas.width = maxWidth;
+    canvas.height = maxHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('This device cannot render a bitmap.');
+    ctx.drawImage(image, 0, 0, maxWidth, maxHeight);
+    return await new Promise((resolve, reject) => canvas.toBlob(blob => {
+      if (blob) resolve(blob);
+      else reject(new Error('Could not encode the architecture image.'));
+    }, 'image/png'));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

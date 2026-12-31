@@ -237,3 +237,16 @@ test('storage read and write failures are recoverable and descriptive', () => {
     /could not save locally.*quota exceeded.*Export/i
   );
 });
+
+test('optional service notes round trip with whitespace, participate in saves, and have a length limit', () => {
+  const plan = exampleDocument();
+  const before = planningTopologyFingerprint(plan);
+  plan.nodes[0].note = ' First phase\nMigrate in Q2\n';
+  const restored = deserializePlanningDocument(serializePlanningDocument(plan, catalog), catalog);
+  assert.deepEqual(restored.nodes[0], plan.nodes[0]);
+  assert.notEqual(planningTopologyFingerprint(restored), before);
+  for (const invalid of ['x'.repeat(2001), { text: 'bad note' }]) {
+    plan.nodes[0].note = invalid;
+    assert.throws(() => serializePlanningDocument(plan, catalog), /Service notes/);
+  }
+});

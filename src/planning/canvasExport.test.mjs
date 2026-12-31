@@ -105,3 +105,17 @@ test('uses browser APIs to trigger and later revoke an SVG download', () => {
   assert.deepEqual(calls.map(([type]) => type), ['create', 'click', 'timer', 'revoke']);
   assert.throws(() => downloadPlanningSvgArtifact({}, browser), /artifact/);
 });
+
+test('export embeds each local icon once, rejects external images and clips long unbroken labels', () => {
+  const icons = new Map([['ec2', 'data:image/svg+xml;base64,PHN2Zy8+'], ['s3', 'https://example.org/icon.svg']]);
+  const longName = 'X'.repeat(120);
+  const svg = renderPlanningArchitectureSvg({
+    ...document,
+    nodes: [...document.nodes, { ...document.nodes[0], name: longName, id: 'other', note: 'Keep this private' }]
+  }, catalog, { icons, showLabels: false });
+  assert.equal(svg.match(/<image /g)?.length, 1);
+  assert.equal(svg.match(/<use /g)?.length, 2);
+  assert.match(svg, /…<\/tspan>/);
+  assert.ok(svg.includes(longName), 'the full name remains available in the SVG title');
+  assert.doesNotMatch(svg, /example\.org|Keep this private|<text class="edge-label"/);
+});

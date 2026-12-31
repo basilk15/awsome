@@ -1,10 +1,11 @@
+import { PLANNING_SERVICES } from './services.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from '../planningDocument.mjs';
 import { buildPlanningTemplateGraph, PLANNING_TEMPLATES } from './templates.mjs';
 
 test('a starter architecture round-trips as an ordinary editable planning document', () => {
-  const catalog = ['api', 'cloudfront', 'dynamodb', 'lambda', 's3', 'sqs'];
+  const catalog = PLANNING_SERVICES;
   const api = PLANNING_TEMPLATES.find(({ id }) => id === 'serverless-api');
   const graph = buildPlanningTemplateGraph(api);
   const document = { ...createPlanningDocument({ name: api.name }), ...graph };

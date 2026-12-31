@@ -1,3 +1,4 @@
+import { downloadBlob } from './download.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createPlanningDocument,
@@ -42,12 +43,7 @@ function safeFileName(name) {
 }
 
 function downloadJson(json, name) {
-  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = safeFileName(name);
-  anchor.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([json], { type: 'application/json' }), safeFileName(name));
 }
 
 export default function usePlanningDocument(serviceCatalog) {
@@ -80,7 +76,8 @@ export default function usePlanningDocument(serviceCatalog) {
   const lastSavedDocumentIdRef = useRef(initialLoad.restored ? initialLoad.document.id : null);
   const lastSavedFingerprintRef = useRef(planningDocumentFingerprint(planningDocument));
   const lastSavedTopologyFingerprintRef = useRef(planningTopologyFingerprint(planningDocument));
-  const historyRef = useRef(createPlanningHistory(planningDocument));
+  const historyRef = useRef(null);
+  if (!historyRef.current) historyRef.current = createPlanningHistory(planningDocument);
   const lastLibrarySaveSucceededRef = useRef(true);
 
   latestDocumentRef.current = planningDocument;

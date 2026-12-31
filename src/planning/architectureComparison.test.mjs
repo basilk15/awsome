@@ -130,3 +130,13 @@ test('ignores document metadata, layout, provenance, order and absent versus emp
     connections: { added: [], removed: [], changed: [] }
   });
 });
+
+test('a changed or removed note appears with both versions of a saved service', async () => {
+  const { compareArchitectures } = await import('./architectureComparison.mjs');
+  const node = service('api', 'API');
+  const old = { ...node, note: 'For internal use' };
+  for (const current of [node, { ...node, note: 'Public API' }]) {
+    const result = compareArchitectures({ nodes: [old], edges: [] }, { nodes: [current], edges: [] });
+    assert.deepEqual(result.services.changed, [{ before: old, after: current }]);
+  }
+});

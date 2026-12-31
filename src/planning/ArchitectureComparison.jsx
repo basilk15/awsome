@@ -45,7 +45,9 @@ function endpointName(endpoint, other) {
 
 function ItemDetails({ item, other, serviceCatalog }) {
   if (item.serviceKey) {
-    return <>{item.name} · {serviceCatalog.get(item.serviceKey)?.name ?? item.serviceKey}</>;
+    return <>{item.name} · {serviceCatalog.get(item.serviceKey)?.name ?? item.serviceKey}
+      {item.note && <small className={styles.comparedNote}>{item.note}</small>}
+    </>;
   }
   return <>
     {endpointName(item.source, other?.source)} → {endpointName(item.target, other?.target)}
@@ -123,7 +125,7 @@ export default function ArchitectureComparison({ dialogRef, current, summaries, 
     </dl>
     {selection?.error ? <div className={styles.comparisonError} role="alert">{selection.error} Select another saved architecture.</div> : null}
     {comparison ? <p className={styles.comparisonStatus} role="status">
-      {changeCount ? `${changeCount} topology ${changeCount === 1 ? 'change' : 'changes'}` : 'No topology changes.'}
+      {changeCount ? `${changeCount} architecture ${changeCount === 1 ? 'change' : 'changes'}` : 'No architecture changes.'}
     </p> : null}
     {changeCount > 0 ? <div key={baseline.id} className={styles.comparisonResults} tabIndex={0} role="region" aria-label="Topology changes">
       {groups.filter(([, items]) => items.length).map(([title, items, canShowOnCanvas]) => <section className={styles.comparisonGroup} key={title}>

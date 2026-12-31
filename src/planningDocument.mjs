@@ -12,6 +12,7 @@ const MIN_NODE_WIDTH = 126;
 const MIN_NODE_HEIGHT = 68;
 export const MAX_PLANNING_NODES = 2000;
 export const MAX_PLANNING_EDGES = 5000;
+export const MAX_SERVICE_NOTE_LENGTH = 2000;
 export const MAX_PLANNING_NODE_NAME_LENGTH = 160;
 export const MAX_PLANNING_RESOURCE_ID_LENGTH = 240;
 
@@ -192,6 +193,9 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
     const x = clamp(finiteNumber(node.x, `nodes[${index}].x`), 0, Math.max(0, CANVAS_SIZE - width));
     const y = clamp(finiteNumber(node.y, `nodes[${index}].y`), 0, Math.max(0, CANVAS_SIZE - height));
 
+    if (node.note !== undefined && (typeof node.note !== 'string' || node.note.length > MAX_SERVICE_NOTE_LENGTH)) {
+      throw new PlanningDocumentError(`Service notes must be text of at most ${MAX_SERVICE_NOTE_LENGTH} characters.`);
+    }
     const provenance = optionalString(node.provenance, 80);
     const originalResourceLabel = optionalString(node.originalResourceLabel, 240);
     const resourceId = optionalString(node.resourceId, MAX_PLANNING_RESOURCE_ID_LENGTH);
@@ -206,6 +210,7 @@ export function normalizePlanningDocument(input, serviceCatalog, options = {}) {
     return {
       id,
       serviceKey,
+      ...(node.note ? { note: node.note } : {}),
       name: requiredString(node.name, `nodes[${index}].name`, MAX_PLANNING_NODE_NAME_LENGTH),
       x,
       y,

@@ -1,3 +1,4 @@
+import { downloadBlob } from './download.mjs';
 import { useState } from 'react';
 import Icon from './Icon.jsx';
 import { compareFields } from './liveSnapshots.mjs';
@@ -32,11 +33,7 @@ export default function ResourceComparison({ left, right, nodeById, index, onIns
       resources: [left, right].map(({ name, graphId }) => ({ name, graphId })),
       properties: fields.map(({ label, before, after, different }) => ({ label, left: before, right: after, different }))
     };
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
-    link.download = 'awsome-resource-comparison.json';
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    downloadBlob(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'awsome-resource-comparison.json');
   }
 
   return <>

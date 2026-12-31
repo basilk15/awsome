@@ -1,3 +1,4 @@
+import { downloadBlob } from './download.mjs';
 import ResourceComparison from './ResourceComparison.jsx';
 import ConnectionGroups from './ConnectionGroups.jsx';
 import Icon from './Icon.jsx';
@@ -19,12 +20,7 @@ const views = [
 ];
 
 function downloadText(report, filename) {
-  const url = URL.createObjectURL(new Blob([report], { type: 'text/plain;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  downloadBlob(new Blob([report], { type: 'text/plain;charset=utf-8' }), filename);
 }
 
 function resourceCaptions(rows) {

@@ -124,6 +124,96 @@ async function topology() {
   console.log('PASS topology, navigation, filters, comparison, path, CSV, PNG and theme');
 }
 
+async function planning() {
+  const page = await openPage(1440, 900);
+  const { click, button, text, download, fits } = controls(page);
+  const file = () => page.locator('summary').filter({ hasText: /^File/ }).click();
+  const cards = page.locator('[data-planning-node]');
+  const note = 'Use private endpoints & review <requests> | design';
+  await click('Planner');
+  await click('Favorite Amazon EC2');
+  await page.getByLabel('Service category').selectOption('Favorites');
+  assert.equal(await page.getByRole('button', { name: /^Favorite / }).count(), 1);
+  await click('Browse all 9 templates');
+  const gallery = page.getByRole('dialog', { name: 'Architecture templates' });
+  await gallery.getByLabel('Search templates').fill('dynamo lambda');
+  await gallery.getByRole('button', { name: /^Serverless API/ }).click();
+  await gallery.waitFor({ state: 'hidden' });
+  await fits();
+  assert.equal(await cards.count(), 3);
+  const api = button('HTTP API architecture node');
+  const handler = button('Request handler architecture node');
+  await api.click();
+  await handler.click({ modifiers: ['Shift'] });
+  await text('2 services selected');
+  await click('Arrange in a column');
+  assert.equal(await cards.nth(0).evaluate(n => n.style.left), await cards.nth(1).evaluate(n => n.style.left));
+  await click('Undo');
+  await click('Duplicate group');
+  assert.equal(await cards.count(), 5);
+  await file();
+  const copied = JSON.parse((await download('Export JSON')).toString());
+  assert.equal(copied.edges.length, 3);
+  assert.ok(copied.nodes.slice(3).every(node => node.name.endsWith('(copy)')));
+  await click('Undo');
+  assert.equal(await cards.count(), 3);
+  await click('Redo');
+  assert.equal(await cards.count(), 5);
+  await page.keyboard.press('Control+z');
+  assert.equal(await cards.count(), 3);
+  await click('Fit architecture to view');
+  await api.click();
+  const initial = await cards.first().evaluate(n => parseFloat(n.style.left));
+  await page.keyboard.press('Shift+ArrowRight');
+  assert.equal(await cards.first().evaluate(n => parseFloat(n.style.left)), initial + 20);
+  await page.keyboard.press('Control+z');
+  await page.getByLabel('Service notes').fill(note);
+  await text('Saved locally');
+  await page.reload();
+  await click('Planner');
+  assert.equal(await button('Favorite Amazon EC2').getAttribute('aria-pressed'), 'true');
+  await click('Find in plan');
+  await page.getByLabel('Find a service in this architecture').fill('endpoints');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.getByLabel('Service notes').inputValue(), note);
+  await file();
+  const saved = JSON.parse((await download('Export JSON')).toString());
+  assert.equal(saved.nodes[0].note, note);
+  assert.equal(saved.edges.length, 2);
+  await file();
+  const svg = (await download('Export SVG')).toString();
+  assert.ok(svg.includes('HTTP API') && svg.includes('data:image/svg+xml') && !svg.includes(note));
+  await file();
+  const markdown = (await download('Export Markdown')).toString();
+  assert.ok(markdown.includes('Use private endpoints &amp; review &lt;requests&gt; &#124; design'));
+  await file();
+  const png = await download('Export PNG');
+  assert.equal(png.subarray(1, 4).toString(), 'PNG');
+  assert.ok(png.readUInt32BE(16) <= 4096 && png.readUInt32BE(20) <= 4096);
+  await click('Fit architecture to view');
+  await api.click();
+  const first = await api.boundingBox();
+  const second = await handler.boundingBox();
+  await page.keyboard.down('Shift');
+  await page.mouse.move(first.x - 8, first.y - 8);
+  await page.mouse.down();
+  await page.mouse.move(second.x + 40, second.y + 40, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await text('2 services selected');
+  await click('Remove selected');
+  assert.equal(await cards.count(), 1);
+  await click('Undo');
+  assert.equal(await cards.count(), 3);
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{broken')
+  });
+  await page.getByRole('alert').waitFor();
+  assert.equal(await cards.count(), 3, 'Failed imports must keep the active architecture');
+  await page.close();
+  console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and four export formats');
+}
+
 async function desktop() {
   const page = await openPage(1100, 720, true);
   const { click, text, fits } = controls(page);
@@ -155,6 +245,7 @@ try {
   browser = await chromium.launch(process.env.AWSOME_CHROMIUM
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
+  await planning();
   await desktop();
   assert.deepEqual(errors, []);
 } finally {
