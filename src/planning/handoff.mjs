@@ -1,3 +1,4 @@
+import { mermaidFlowchart } from '../mermaid.mjs';
 import { planningServiceByKey } from './services.mjs';
 
 // Encode text in table cells and the heading. Replacing the pipe (including
@@ -11,13 +12,26 @@ function escapeMarkdown(value) {
     .replace(/\r\n?|\n/g, '<br>');
 }
 
+export function planningMermaid({ nodes, edges }) {
+  return mermaidFlowchart(nodes.map(node => ({
+    id: node.id, name: node.name, type: planningServiceByKey.get(node.serviceKey)?.name
+  })), edges);
+}
+
 export function planningMarkdown({ name, nodes, edges }) {
   const numbered = new Map(nodes.map((node, i) => [node.id, `${i + 1}. ${escapeMarkdown(node.name)}`]));
   const lines = [
     '# ' + escapeMarkdown(name), '',
     `${nodes.length} service${nodes.length === 1 ? '' : 's'} · ${edges.length} connection${edges.length === 1 ? '' : 's'}`,
-    '', '## Services', ''
+    ''
   ];
+  // Keep embedded diagrams within typical Markdown renderer limits. Large
+  // designs still have complete tables and a separate .mmd export.
+  if (nodes.length && nodes.length <= 120 && edges.length <= 300) {
+    const diagram = planningMermaid({ nodes, edges });
+    if (diagram.length <= 40000) lines.push('```mermaid', diagram.trimEnd(), '```', '');
+  }
+  lines.push('## Services', '');
   if (nodes.length) {
     lines.push('| Service | AWS product | Notes |', '| --- | --- | --- |');
     for (const node of nodes) {

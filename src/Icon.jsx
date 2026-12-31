@@ -1,5 +1,6 @@
 export default function Icon({ name, size = 16 }) {
   const paths = {
+    code: <path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/>,
     command: <path d="M9 9V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>,
     panel: <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></>,
     help: <><circle cx="12" cy="12" r="9"/><path d="M9.4 9a2.7 2.7 0 1 1 4.1 2.3c-1 .6-1.5 1-1.5 2M12 17h.01"/></>,

@@ -129,6 +129,11 @@ async function topology() {
   const png = await download('Export filtered PNG');
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   await page.getByText('Export', { exact: true }).click();
+  const mermaid = (await download('Filtered Mermaid')).toString();
+  assert.match(mermaid, /title: Filtered sample topology/);
+  assert.equal(mermaid.match(/ -->/g).length, 2);
+  assert.doesNotMatch(mermaid, /Production VPC|sample-network|awsome-sample/);
+  await page.getByText('Export', { exact: true }).click();
   const topology = await download('Filtered topology JSON');
   const saved = JSON.parse(topology.toString());
   assert.equal(saved.graph.nodes.length, 3);
@@ -282,6 +287,11 @@ async function planning() {
   const markdown = (await download('Export Markdown')).toString();
   assert.ok(markdown.includes('Use private endpoints &amp; review &lt;requests&gt; &#124; design'));
   await file();
+  const mermaid = (await download('Export Mermaid')).toString();
+  assert.ok(mermaid.startsWith('flowchart LR') && markdown.includes(mermaid));
+  assert.equal(mermaid.match(/ -->/g).length, 2);
+  assert.doesNotMatch(mermaid, /private endpoints/);
+  await file();
   const png = await download('Export PNG');
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   assert.ok(png.readUInt32BE(16) <= 4096 && png.readUInt32BE(20) <= 4096);
@@ -306,7 +316,7 @@ async function planning() {
   await page.getByRole('alert').waitFor();
   assert.equal(await cards.count(), 3, 'Failed imports must keep the active architecture');
   await page.close();
-  console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and four export formats');
+  console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and five export formats');
 }
 
 async function shortcuts() {

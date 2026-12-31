@@ -7,6 +7,7 @@ import { PLANNING_SERVICES, planningServiceByKey } from './planning/services.mjs
 import { DEFAULT_PLANNING_ZOOM, hasPlanningWork, normalizePlanningDocument } from './planningDocument.mjs';
 import { convertLiveTopologyToPlan, mergePlanningGraphs } from './planning/liveTopology.mjs';
 import CanvasTools from './CanvasTools.jsx';
+import { mermaidFlowchart } from './mermaid.mjs';
 import { arrangeGraph } from './graphLayout.mjs';
 import { createLayoutHistory, rememberLayout, stepLayout } from './layoutHistory.mjs';
 import CommandPalette from './CommandPalette.jsx';
@@ -1231,6 +1232,20 @@ export default function App() {
     }
   };
 
+  const exportMermaid = () => {
+    const partial = hasLiveFilters || topologyContext.filtered || topologyWarnings.length > 0;
+    const nodes = inventoryRows.map(row => ({
+      id: row.graphId, name: row.name,
+      type: topologyRegions.length > 1 && row.region ? row.type + ' · ' + row.region : row.type
+    }));
+    const edges = filteredTopologyGraph.edges.map(edge => ({
+      source: edge.data.source, target: edge.data.target, label: describeEdge(edge)
+    }));
+    const chart = mermaidFlowchart(nodes, edges, { vertical: layout !== 'horizontal', sample: isSample, partial });
+    download(new Blob([chart], { type: 'text/plain;charset=utf-8' }),
+      partial ? 'awsome-partial-topology.mmd' : 'awsome-topology.mmd');
+  };
+
   const exportVisibleResources = () => {
     const blob = new Blob(['\uFEFF', resourceInventoryCsv(inventoryRows)], { type: 'text/csv;charset=utf-8' });
     download(blob, 'awsome-resource-inventory.csv');
@@ -1536,6 +1551,9 @@ export default function App() {
               </button>
               <button type="button" disabled={sourceBusy || readyGraph !== topologyGraph || !inventoryRows.length} onClick={exportTopologyFile}>
                 <Icon name="network" />{hasLiveFilters || topologyContext.filtered ? 'Filtered topology JSON' : 'Topology JSON'}
+              </button>
+              <button type="button" disabled={sourceBusy || !inventoryRows.length} onClick={exportMermaid}>
+                <Icon name="code" />{hasLiveFilters || topologyContext.filtered ? 'Filtered Mermaid' : 'Export Mermaid'}
               </button>
               <button type="button" onClick={exportVisibleResources} disabled={sourceBusy || !inventoryRows.length}>
                 <Icon name="list" />{hasLiveFilters ? 'Export filtered CSV' : 'Export CSV'}

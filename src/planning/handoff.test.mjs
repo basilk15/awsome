@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { planningMarkdown } from './handoff.mjs';
+import { planningMarkdown, planningMermaid } from './handoff.mjs';
 
 test('Markdown handoff disambiguates same-name endpoints and only includes user-facing details', () => {
   const nodes = ['private-id-a', 'private-id-b'].map(id => ({
@@ -26,4 +26,20 @@ test('Markdown treats custom labels, HTML, pipes and formatting in notes as text
   assert.ok(report.includes('\\!\\[photo\\]\\(https://example.org\\)<br>&lt;iframe&gt;'));
   assert.match(report, /No connections yet/);
   assert.match(planningMarkdown({ name: 'Empty', nodes: [], edges: [] }), /No services yet/);
+});
+
+test('Markdown includes an editable diagram for small plans and complete tables for large plans', () => {
+  const nodes = Array.from({ length: 121 }, (_, index) => ({
+    name: 'Worker ' + index, id: 'private-' + index, serviceKey: 'lambda', note: 'Review'
+  }));
+  const edges = [{ source: 'private-1', target: 'private-2', label: 'Calls' }];
+  const small = planningMarkdown({ name: 'Small', nodes: nodes.slice(0, 3), edges });
+  assert.match(small, /```mermaid\nflowchart LR/);
+  assert.ok(small.includes('n2 -->|"Calls"| n3'));
+  const large = planningMarkdown({ name: 'Large', nodes, edges });
+  assert.doesNotMatch(large, /```mermaid/);
+  assert.match(large, /Worker 120/);
+  const chart = planningMermaid({ nodes, edges });
+  assert.ok(chart.includes('Worker 120 · AWS Lambda'));
+  assert.doesNotMatch(chart, /private|Review/);
 });

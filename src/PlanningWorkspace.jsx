@@ -13,7 +13,7 @@ import ArchitectureTemplates, { PlannerStart } from './planning/ArchitectureTemp
 import styles from '../styles/Home.module.css';
 import { PLANNING_ICON_PATHS, embeddedServiceIcons } from './planning/icons.js';
 import { downloadBlob } from './download.mjs';
-import { planningMarkdown } from './planning/handoff.mjs';
+import { planningMarkdown, planningMermaid } from './planning/handoff.mjs';
 import {
   MAX_PLANNING_CONNECTION_LABEL_LENGTH,
   updatePlanningConnectionLabel
@@ -623,9 +623,10 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     setExporting(true);
     try {
       const filename = svgFilename(planningDocument.name).replace(/\.svg$/, '.' + format);
-      if (format === 'md') {
-        const report = planningMarkdown(planningDocument);
-        downloadBlob(new Blob([report], { type: 'text/markdown;charset=utf-8' }), filename);
+      if (format === 'md' || format === 'mmd') {
+        const report = format === 'md' ? planningMarkdown(planningDocument) : planningMermaid(planningDocument);
+        const mime = format === 'md' ? 'text/markdown' : 'text/plain';
+        downloadBlob(new Blob([report], { type: mime + ';charset=utf-8' }), filename);
         return;
       }
       const icons = await embeddedServiceIcons(nodes);
@@ -1385,6 +1386,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
             <button className={styles.quietBtn} type="button" disabled={exporting || !nodes.length} onClick={() => exportPlan('png')}><Icon name="download" size={15} /> Export PNG</button>
             <button className={styles.quietBtn} type="button" disabled={exporting || !nodes.length} onClick={() => exportPlan('svg')}><Icon name="download" size={15} /> Export SVG</button>
             <button className={styles.quietBtn} type="button" disabled={exporting} onClick={() => exportPlan('md')}><Icon name="note" size={15} /> Export Markdown</button>
+            <button className={styles.quietBtn} type="button" disabled={exporting || !nodes.length} onClick={() => exportPlan('mmd')}><Icon name="code" size={15} /> Export Mermaid</button>
             <button className={styles.quietBtn} type="button" onClick={duplicateArchitecture}><Icon name="layers" size={15} /> Duplicate architecture</button>
             <button className={styles.quietBtn} type="button" aria-haspopup="dialog" onClick={() => setComparisonOpen(true)}><Icon name="list" size={15} /> Compare architecture</button>
             <button className={`${styles.quietBtn} ${styles.deleteArchitectureAction}`} type="button" onClick={() => deleteArchitecture(planningDocument.id)}><Icon name="trash" size={14} /> Delete architecture</button>
