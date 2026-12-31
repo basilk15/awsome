@@ -167,6 +167,58 @@ async function topology() {
   console.log('PASS topology, navigation, filters, comparison, path, CSV, PNG and theme');
 }
 
+async function layoutHistory() {
+  const page = await openPage(1440, 900);
+  const { click, download, button } = controls(page);
+  const capture = async () => {
+    await page.getByText('Export', { exact: true }).click();
+    return JSON.parse((await download('Topology JSON')).toString());
+  };
+  await click('Fit topology to view');
+  const original = await capture();
+  const zoom = button('Zoom in').locator('..').locator('span');
+  const initialZoom = await zoom.textContent();
+  await page.setViewportSize({ width: 1100, height: 710 });
+  await page.waitForFunction(({ value }) => document.querySelector('[aria-label="Zoom in"]').parentNode
+    .querySelector('span').textContent !== value, { value: initialZoom });
+  await click('Zoom in');
+  const manualZoom = await zoom.textContent();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await zoom.textContent(), manualZoom, 'Resizing preserves a manual zoom level');
+  await click('Fit topology to view');
+  // The sample's root VPC is the centered card in the first row.
+  const box = await page.getByTitle('Drag empty canvas space to move around the topology').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 94, box.y + 110, { steps: 8 });
+  await page.mouse.up();
+  const moved = await capture();
+  assert.notDeepEqual(moved.graph.nodes[0].position, original.graph.nodes[0].position);
+  await click('Arrange layout');
+  await click('Compact grid');
+  const grid = await capture();
+  assert.equal(grid.view.layout, 'grid');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await capture(), moved);
+  await click('Arrange layout');
+  await click('Undo layout change');
+  assert.deepEqual(await capture(), original);
+  await page.keyboard.press('Control+Shift+z');
+  assert.deepEqual(await capture(), moved);
+  await click('Switch to dark theme');
+  await button('Arrange layout').waitFor();
+  await click('Arrange layout');
+  await click('Redo layout change');
+  assert.deepEqual(await capture(), grid);
+  await page.getByRole('button', { name: /^Choose topology/ }).click();
+  await page.getByRole('button', { name: /Load-balanced API/ }).click();
+  await click('Arrange layout');
+  assert.equal(await button('Undo layout change').isDisabled(), true);
+  await page.close();
+  console.log('PASS topology drag, layout history, theme switching and per-graph reset');
+}
+
 async function planning() {
   const page = await openPage(1440, 900);
   const { click, button, text, download, fits } = controls(page);
@@ -437,7 +489,7 @@ async function desktop() {
   await fits();
   assert.equal(await page.evaluate(() => window.invocations.includes('list_regions')), false);
   await click('Scan sources');
-  await text('1 selected region · 1 enabled regions available');
+  await text('1 selected region · 1 enabled region available');
   await page.locator('summary').filter({ hasText: 'Saved scans' }).click();
   await click('Open saved scan');
   await text('Saved scan');
@@ -462,6 +514,7 @@ try {
   browser = await chromium.launch(process.env.AWSOME_CHROMIUM
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
+  await layoutHistory();
   await planning();
   await transfer();
   await terraform();

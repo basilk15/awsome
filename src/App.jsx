@@ -8,6 +8,7 @@ import { DEFAULT_PLANNING_ZOOM, hasPlanningWork, normalizePlanningDocument } fro
 import { convertLiveTopologyToPlan, mergePlanningGraphs } from './planning/liveTopology.mjs';
 import CanvasTools from './CanvasTools.jsx';
 import { arrangeGraph } from './graphLayout.mjs';
+import { createLayoutHistory, rememberLayout, stepLayout } from './layoutHistory.mjs';
 import CommandPalette from './CommandPalette.jsx';
 import Popover from './Popover.jsx';
 import Icon from './Icon.jsx';
@@ -158,7 +159,8 @@ export default function App() {
   const searchInput = useRef(null);
   const [expanded, setExpanded] = useState(false);
   const [showLabels, setShowLabels] = useState(false);
-  const [layout, setLayout] = useState('reset');
+  const [layoutHistory, setLayoutHistory] = useState(createLayoutHistory);
+  const { layout } = layoutHistory;
   const originalLayout = useRef(null);
   const topologyFileRef = useRef(null);
   const exportMenuRef = useRef(null);
@@ -223,6 +225,7 @@ export default function App() {
   const filteredGraphRef = useRef(null);
   const liveDragAutoPanRef = useRef(null);
   const liveGraphFitFrameRef = useRef(null);
+  const lastFitRef = useRef(null);
   const scanRequestRef = useRef(null);
   const snapshotActionRef = useRef(false);
   const snapshotListRequestRef = useRef(0);
@@ -271,17 +274,11 @@ export default function App() {
   }, [theme]);
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => cyInstanceRef.current?.resize());
-    return () => window.cancelAnimationFrame(frame);
-  }, [inspectorWidth]);
-
-  useEffect(() => {
     if (mode !== 'live' || !workspaceRef.current) return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry.contentRect.width || window.matchMedia('(max-width: 760px)').matches) return;
       const available = Math.max(220, Math.min(720, entry.contentRect.width - 292));
       setInspectorWidth((current) => Math.min(current, available));
-      cyInstanceRef.current?.resize();
     });
     observer.observe(workspaceRef.current);
     return () => observer.disconnect();
@@ -331,7 +328,7 @@ export default function App() {
       invoke('list_regions', { profile }).then((names) => {
         if (cancelled) return;
         setAvailableRegions(Array.isArray(names) ? names : []);
-        setSourceHint(names?.length ? `${names.length} enabled regions available` : 'Enter an AWS region');
+        setSourceHint(names?.length ? `${names.length} enabled region${names.length === 1 ? '' : 's'} available` : 'Enter an AWS region');
       }).catch(() => {
         if (!cancelled) {
           setAvailableRegions([]);
@@ -367,6 +364,7 @@ export default function App() {
     });
     const width = cy.width();
     const height = cy.height();
+    if (!width || !height || !bounds.w || !bounds.h) return;
     const padding = Math.min(24, width / 8, height / 8);
     const controls = Math.min(50, height / 5);
     const zoom = Math.min(1.5, (width - 2 * padding) / bounds.w, (height - controls - 2 * padding) / bounds.h);
@@ -378,12 +376,24 @@ export default function App() {
         y: (height - controls) / 2 - (bounds.y1 + bounds.y2) * zoom / 2
       }
     });
+    lastFitRef.current = { graph: filteredGraphRef.current, zoom: cy.zoom(), pan: { ...cy.pan() } };
   }, []);
 
+  // Keep a fitted diagram visible when a panel opens or the window changes
+  // size. Once the user pans, zooms or narrows the results, keep that view.
   useEffect(() => {
-    const frame = window.requestAnimationFrame(applyZoomedFit);
-    return () => window.cancelAnimationFrame(frame);
-  }, [sourcesOpen, collapsed, expanded, applyZoomedFit]);
+    if (mode !== 'live' || !cyContainerRef.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const cy = cyInstanceRef.current;
+      if (!cy || cy.destroyed() || !entry.contentRect.width || !entry.contentRect.height) return;
+      const fit = lastFitRef.current;
+      if (fit?.graph === filteredGraphRef.current && fit.zoom === cy.zoom()
+          && fit.pan.x === cy.pan().x && fit.pan.y === cy.pan().y) applyZoomedFit();
+      else cy.resize();
+    });
+    observer.observe(cyContainerRef.current);
+    return () => observer.disconnect();
+  }, [mode, applyZoomedFit]);
 
   const adjustLiveZoom = useCallback((factor) => {
     const cy = cyInstanceRef.current;
@@ -603,12 +613,29 @@ export default function App() {
       state.frameId = window.requestAnimationFrame(tick);
     };
 
-    cy.on('grab', 'node', beginLiveDragAutoPan);
+    // A single pointer gesture can drag multiple selected nodes. Cytoscape
+    // fires one grabon/freeon pair and a grab event for every affected node.
+    let dragOrigins;
+    cy.on('grabon', 'node', event => {
+      dragOrigins = new Map();
+      beginLiveDragAutoPan(event);
+    });
+    cy.on('grab', 'node', ({ target }) => {
+      dragOrigins?.set(target.id(), { ...target.position() });
+    });
     cy.on('drag', 'node', (event) => {
       const state = liveDragAutoPanRef.current;
       if (state?.cy === cy && event.renderedPosition) state.pointer = event.renderedPosition;
     });
-    cy.on('free', 'node', stopLiveDragAutoPan);
+    cy.on('freeon', 'node', () => {
+      stopLiveDragAutoPan();
+      const before = dragOrigins;
+      dragOrigins = null;
+      if (!before?.size || cy.destroyed()) return;
+      const after = new Map();
+      for (const id of before.keys()) after.set(id, { ...cy.getElementById(id).position() });
+      setLayoutHistory(history => rememberLayout(history, before, after));
+    });
     cy.on('mouseover', 'node', (event) => {
       const node = event.target;
       cy.elements('.connected-hover').removeClass('connected-hover');
@@ -682,10 +709,23 @@ export default function App() {
       const arranged = arrangeGraph(nodes, topologyGraph.edges.map(edge => edge.data), nextLayout);
       positions = new Map(arranged.map(node => [node.id, { x: node.x + 112, y: node.y + 38 }]));
     }
+    const before = new Map(cy.nodes().map(node => [node.id(), { ...node.position() }]));
     cy.nodes().positions(node => positions.get(node.id()));
-    setLayout(nextLayout);
+    setLayoutHistory(history => rememberLayout(history, before, positions, nextLayout));
     window.requestAnimationFrame(applyZoomedFit);
   }
+
+  const restoreLayout = useCallback(redo => {
+    const cy = cyInstanceRef.current;
+    if (!cy || cy.destroyed() || readyGraph !== topologyGraph || liveDragAutoPanRef.current) return;
+    const next = stepLayout(layoutHistory, redo);
+    if (!next) return;
+    cy.batch(() => {
+      for (const [id, position] of next.positions) cy.getElementById(id).position(position);
+    });
+    setLayoutHistory(next.history);
+    if (next.fit) window.requestAnimationFrame(applyZoomedFit);
+  }, [layoutHistory, topologyGraph, readyGraph, applyZoomedFit]);
 
   const focusIds = useMemo(() => focus && neighborhoodIds(topologyGraph, focus.id, focus.hops), [focus, topologyGraph]);
   const includedIds = pinnedOnly ? pins : focusIds || resultScope?.ids;
@@ -798,6 +838,11 @@ export default function App() {
       if (mode !== 'live' || liveView !== 'canvas' || document.querySelector('dialog[open]') || event.defaultPrevented || event.isComposing) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        restoreLayout(event.shiftKey || event.key.toLowerCase() === 'y');
+        return;
+      }
       const direction = getKeyboardZoomDirection(event);
       if (direction > 0 && adjustLiveZoom(1.18)) event.preventDefault();
       if (direction < 0 && adjustLiveZoom(1 / 1.18)) event.preventDefault();
@@ -808,7 +853,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [adjustLiveZoom, applyZoomedFit, liveView, mode]);
+  }, [adjustLiveZoom, applyZoomedFit, liveView, mode, restoreLayout]);
 
   const showTopology = useCallback((graph, context, snapshotId = '') => {
     setTopologyGraph(graph);
@@ -818,7 +863,7 @@ export default function App() {
     setCollapsed(false);
     setExpanded(false);
     setShowLabels(context.showLabels ?? (context.origin !== 'sample'));
-    setLayout(context.layout || 'reset');
+    setLayoutHistory(createLayoutHistory(context.layout));
     setPins(new Set(context.pins || []));
     setPinnedOnly(false);
     setFocus(null);
@@ -1346,9 +1391,9 @@ export default function App() {
   }, [mode, expanded, liveView, sourceBusy]);
 
   const actions = commandsOpen && [
+    { title: 'Open topology canvas', icon: 'network', run: () => goToView('canvas') },
     ...(mode === 'live' && !sourceBusy ? [{ title: 'Open topology JSON', icon: 'upload', shortcut: 'Ctrl O',
       run: () => topologyFileRef.current?.click() }] : []),
-    { title: 'Open topology canvas', icon: 'network', run: () => goToView('canvas') },
     { title: 'Browse resource inventory', icon: 'list', run: () => goToView('inventory') },
     { title: 'Analyze topology', icon: 'route', run: () => analyze('path') },
     { title: 'Connection groups', icon: 'network', run: () => analyze('groups') },
@@ -1629,6 +1674,7 @@ export default function App() {
               <CanvasTools cy={cyInstanceRef.current} services={SERVICE_MAP} graph={filteredTopologyGraph}
                 expanded={expanded} toggleExpanded={() => setExpanded(!expanded)}
                 onArrange={arrangeTopology} onReset={() => arrangeTopology('reset')}
+                onRestore={restoreLayout} canUndo={layoutHistory.past.length > 0} canRedo={layoutHistory.future.length > 0}
                 labels={showLabels} onToggleLabels={() => setShowLabels(!showLabels)}/>
             )}
             <div

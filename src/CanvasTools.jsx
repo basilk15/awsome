@@ -3,7 +3,7 @@ import Icon from './Icon.jsx';
 import Popover from './Popover.jsx';
 import styles from './CanvasTools.module.css';
 
-export function LayoutMenu({ onArrange, onReset, labels, onToggleLabels, above, className }) {
+export function LayoutMenu({ onArrange, onReset, onRestore, canUndo, canRedo, labels, onToggleLabels, above, className }) {
   return <Popover label="Arrange layout" className={className} align="right" above={above}
     trigger={<><Icon name="layout"/><span>Layout</span><Icon name="chevronDown" size={14}/></>}>
     {close => <>
@@ -18,6 +18,14 @@ export function LayoutMenu({ onArrange, onReset, labels, onToggleLabels, above, 
         if (key === 'reset') onReset();
         else onArrange(key);
       }}><Icon name={icon}/>{label}</button>)}
+      {onRestore && <><hr/>
+        <button type="button" disabled={!canUndo} title="Undo layout change (Ctrl+Z)" onClick={() => { close(); onRestore(false); }}>
+          <Icon name="undo"/>Undo layout change
+        </button>
+        <button type="button" disabled={!canRedo} title="Redo layout change (Ctrl+Shift+Z)" onClick={() => { close(); onRestore(true); }}>
+          <Icon name="redo"/>Redo layout change
+        </button>
+      </>}
       {onToggleLabels && <><hr/>
         <button type="button" aria-pressed={labels} onClick={onToggleLabels}>
           <Icon name={labels ? 'check' : 'link'}/>Connection labels
