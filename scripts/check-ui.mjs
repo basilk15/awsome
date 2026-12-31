@@ -309,6 +309,43 @@ async function planning() {
   console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and four export formats');
 }
 
+async function shortcuts() {
+  const page = await openPage(990, 760);
+  const { click, button, fits } = controls(page);
+  const dialog = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await fits();
+  await page.keyboard.press('Shift+Slash');
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.keyboard.press('/');
+  await page.keyboard.press('Shift+Slash');
+  assert.equal(await page.getByLabel('Search live topology resources').inputValue(), '?');
+  assert.equal(await dialog.count(), 0);
+  await page.keyboard.press('Escape');
+  await click('Planner');
+  await button('Connect').waitFor();
+  await page.keyboard.press('c');
+  assert.equal(await button('Connect').getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('v');
+  assert.equal(await button('Select').getAttribute('aria-pressed'), 'true');
+  const search = page.getByLabel('Search AWS services');
+  await search.pressSequentially('vpc?0');
+  assert.equal(await search.inputValue(), 'vpc?0');
+  assert.equal(await dialog.count(), 0);
+  assert.equal(await button('Select').getAttribute('aria-pressed'), 'true');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and resources' }).fill('keyboard shortcuts');
+  await page.keyboard.press('Enter');
+  await dialog.waitFor();
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await click('Close shortcuts');
+  await fits();
+  await page.close();
+  console.log('PASS shortcut guide, planner tools, text input isolation and narrow screens');
+}
+
 async function transfer() {
   const page = await openPage(1380, 820);
   const { click, button, text, download } = controls(page);
@@ -516,6 +553,7 @@ try {
   await topology();
   await layoutHistory();
   await planning();
+  await shortcuts();
   await transfer();
   await terraform();
   await savedFilters();

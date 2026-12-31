@@ -10,6 +10,7 @@ import CanvasTools from './CanvasTools.jsx';
 import { arrangeGraph } from './graphLayout.mjs';
 import { createLayoutHistory, rememberLayout, stepLayout } from './layoutHistory.mjs';
 import CommandPalette from './CommandPalette.jsx';
+import KeyboardShortcuts from './KeyboardShortcuts.jsx';
 import Popover from './Popover.jsx';
 import Icon from './Icon.jsx';
 import TopologyAnalysis from './TopologyAnalysis.jsx';
@@ -155,6 +156,7 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const searchInput = useRef(null);
   const [expanded, setExpanded] = useState(false);
@@ -1374,6 +1376,11 @@ export default function App() {
         return;
       }
       if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,[contenteditable]')) return;
+      if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
       if (mode !== 'live') return;
       if (event.key === '/' && searchInput.current) {
         event.preventDefault();
@@ -1412,6 +1419,7 @@ export default function App() {
       ...(liveView === 'canvas' ? [{ title: 'Fit topology to view', icon: 'fit', shortcut: '0', run: applyZoomedFit }] : []),
       ...(hasLiveFilters ? [{ title: 'Clear filters', icon: 'filter', run: clearLiveFilters }] : [])
     ] : []),
+    { title: 'Keyboard shortcuts', icon: 'help', shortcut: '?', run: () => setShortcutsOpen(true) },
     { title: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', icon: theme === 'light' ? 'moon' : 'sun', run: toggleTheme }
   ].map(action => ({ ...action, group: 'Quick actions' })).concat(
     sourceBusy ? [] : savedViews.views.map(view => ({
@@ -1447,6 +1455,7 @@ export default function App() {
         graph={topologyGraph} regions={topologyRegions} services={SERVICE_MAP} counts={counts} resourceCounts={resourceCounts}
         includedIds={includedIds} edgeIds={resultScope?.edgeIds} saved={savedViews}
         onSave={views => setSavedViews({ views })} onApply={applyFilters} onClose={() => setFiltersOpen(false)}/>}
+      {shortcutsOpen && <KeyboardShortcuts onClose={() => setShortcutsOpen(false)}/>}
       {commandsOpen && <CommandPalette actions={actions} graph={topologyGraph} context={topologyContext} services={SERVICE_MAP}
         onResource={data => { setMode('live'); revealPin(data); }} onClose={() => setCommandsOpen(false)}/>}
       <header className={styles.topbar}>
@@ -1459,6 +1468,10 @@ export default function App() {
           {mode === 'live' && <span className={styles.connectionState}>
             {hasDesktop ? <><i />{loading ? 'Scanning' : 'Scanner ready'}</> : <><Icon name="cloud" />Offline mode</>}
           </span>}
+          <button type="button" className={styles.themeToggle} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)"
+            aria-haspopup="dialog" aria-keyshortcuts="?" onClick={() => setShortcutsOpen(true)}>
+            <Icon name="help" size={18}/>
+          </button>
           <button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>
         </div>
       </header>

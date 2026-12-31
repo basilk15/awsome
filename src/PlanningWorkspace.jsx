@@ -1186,6 +1186,21 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
       if (isEditing && !(target === serviceTypeSelectRef.current && isUndoRedoShortcut)) return;
 
       const modifier = event.ctrlKey || event.metaKey;
+      if (!modifier && !event.altKey && !event.defaultPrevented && !event.isComposing
+          && !nodeInteractionRef.current && !canvasPanInteractionRef.current && !connectionDrag) {
+        const key = event.key.toLowerCase();
+        if (key === 'v' || (key === 'c' && !connectionLimitReached)) {
+          event.preventDefault();
+          setCanvasTool(key === 'v' ? 'select' : 'draw');
+          setConnectionSourceId(null);
+          return;
+        }
+        if (key === '0' && nodes.length) {
+          event.preventDefault();
+          fitArchitecture();
+          return;
+        }
+      }
       if (modifier && event.key.toLowerCase() === 'o' && !event.shiftKey && !event.altKey) {
         event.preventDefault();
         if (!event.repeat) importInputRef.current?.click();
@@ -1457,15 +1472,15 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
                 setCanvasTool('select');
                 setConnectionDrag(null);
                 setConnectionSourceId(null);
-              }} title="Select and move services" aria-label="Select"><Icon name="cursor" size={15} /><span>Select</span></button>
+              }} title="Select and move services (V)" aria-label="Select" aria-keyshortcuts="V"><Icon name="cursor" size={15} /><span>Select</span></button>
               <button type="button" aria-pressed={canvasTool === 'draw'} className={canvasTool === 'draw' ? styles.planningToolActive : ''}
-                disabled={connectionLimitReached} title="Connect services" aria-label="Connect" onClick={() => setCanvasTool('draw')}><Icon name="pen" size={15} /><span>Connect</span></button>
+                disabled={connectionLimitReached} title="Connect services (C)" aria-label="Connect" aria-keyshortcuts="C" onClick={() => setCanvasTool('draw')}><Icon name="pen" size={15} /><span>Connect</span></button>
             </div>
             {!!nodes.length && <LayoutMenu onArrange={arrangePlan} className={styles.secondaryBtn}
               labels={showLabels} onToggleLabels={() => setShowLabels(!showLabels)}/>}
             <div className={styles.planningZoom}>
               <button className={styles.secondaryBtn} type="button" disabled={!nodes.length} onClick={fitArchitecture}
-                aria-label="Fit architecture to view" title="Fit architecture to view"><Icon name="fit" size={15} /><span>Fit</span></button>
+                aria-label="Fit architecture to view" title="Fit architecture to view (0)" aria-keyshortcuts="0"><Icon name="fit" size={15} /><span>Fit</span></button>
 
             </div>
             <PlanningFinder key={planningDocument.id} nodes={nodes} edges={edges} onChoose={focusPlanningNode} />

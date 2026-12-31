@@ -1730,7 +1730,7 @@
   .connectionState { font-size: 12px; }
   .exampleNetwork { gap: 20px; }
 }
-@media (max-width: 920px) {
+@media (max-width: 1000px) {
   .connectionState { display: none; }
 }
 @media (max-height: 780px) and (min-width: 761px) {
