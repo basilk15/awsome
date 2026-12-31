@@ -62,12 +62,37 @@ export function relationshipCsv(resources, edges, describe) {
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-export function connectionCounts(graph) {
-  const counts = new Map(graph.nodes.map(({ data }) => [data.id, 0]));
-  for (const { data: { source, target } } of graph.edges) {
-    if (!counts.has(source) || !counts.has(target)) continue;
-    counts.set(source, counts.get(source) + 1);
-    if (target !== source) counts.set(target, counts.get(target) + 1);
+export { connectionCounts } from './liveTopologyFilter.mjs';
+
+// A small, bounded navigation history for the current scan, independent of
+// filters and AWS identifiers that may be repeated in other regions.
+export function visitResource(history, graphId) {
+  if (history.ids[history.index] === graphId) return history;
+  const ids = [...history.ids.slice(0, history.index + 1), graphId].slice(-40);
+  return { ids, index: ids.length - 1 };
+}
+
+export function resourceReport(node, context, graph, describe) {
+  const byId = new Map(graph.nodes.map(({ data }) => [data.id, data]));
+  const region = context.regions?.length === 1 ? context.regions[0] : '';
+  const identity = data => ({
+    graphId: data.id, resourceId: inventoryResourceId(data), name: data.label || inventoryResourceId(data),
+    type: getLiveTopologyNodeType(data), region: liveNodeRegion(data, region)
+  });
+  const connections = [];
+  for (const edge of graph.edges) {
+    const { id, source, target } = edge.data;
+    if (source !== node.id && target !== node.id) continue;
+    const other = byId.get(source === node.id ? target : source);
+    if (!other) continue;
+    connections.push({
+      id, direction: source === node.id ? 'outgoing' : 'incoming',
+      relationship: describe(edge), resource: identity(other)
+    });
   }
-  return counts;
+  return {
+    version: 1, origin: context.origin, capturedAt: context.loadedAt, profile: context.profile,
+    warningCount: graph.warnings?.length || 0,
+    resource: { ...identity(node), details: node.details || {} }, connections
+  };
 }

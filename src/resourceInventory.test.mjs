@@ -37,3 +37,30 @@ test('relationship export keeps regional IDs, quotes unsafe names and skips miss
   assert.match(csv, /"eu-west-1::ec2-i-1","us-east-1::ec2-i-1"/);
   assert.deepEqual([...inventory.connectionCounts({ nodes, edges }).values()], [1, 1]);
 });
+
+test('inspection history supports branching, repeated clicks and a bounded lifetime', () => {
+  let history = { ids: [], index: -1 };
+  for (let i = 0; i < 45; i++) history = inventory.visitResource(history, 'item-' + i);
+  assert.equal(history.index, 39);
+  assert.equal(history.ids[0], 'item-5');
+  assert.equal(inventory.visitResource(history, 'item-44'), history);
+  history = inventory.visitResource({ ...history, index: 0 }, 'other');
+  assert.deepEqual(history, { ids: ['item-5', 'other'], index: 1 });
+});
+
+test('resource report includes both directions without leaking artwork or unrelated properties', () => {
+  const nodes = ['ec2-a', 'sg-b', 'vpc-c'].map((id, i) => ({ data: {
+    id, label: 'Service ' + i, details: { property: 'private-' + i }, icon: 'embedded-artwork'
+  }}));
+  const edges = [['ec2-a', 'sg-b'], ['vpc-c', 'ec2-a'], ['sg-b', 'vpc-c'], ['ec2-a', 'missing']]
+    .map(([source, target], i) => ({ data: { source, target, id: 'link-' + i } }));
+  const report = inventory.resourceReport(nodes[0].data, { profile: 'demo', regions: ['us-east-1'] },
+    { nodes, edges, warnings: ['partial'] }, edge => edge.data.id);
+  assert.equal(report.resource.resourceId, 'a');
+  assert.equal(report.resource.region, 'us-east-1');
+  assert.equal(report.resource.details.property, 'private-0');
+  assert.equal(report.warningCount, 1);
+  assert.deepEqual(report.connections.map(link => link.direction), ['outgoing', 'incoming']);
+  assert.equal(report.connections[1].resource.resourceId, 'c');
+  assert.doesNotMatch(JSON.stringify(report), /embedded-artwork|private-1|private-2/);
+});

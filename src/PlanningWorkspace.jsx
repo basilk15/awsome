@@ -1244,7 +1244,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
             className={styles.documentPickerTrigger}
             type="button"
             ref={documentPickerTriggerRef}
-            aria-label={`Open architecture. Current: ${selectedArchitecture.name}, ${selectedArchitecture.nodeCount} ${selectedArchitecture.nodeCount === 1 ? 'service' : 'services'}`}
+            aria-description={`Current architecture ${selectedArchitecture.name}`}
             aria-expanded={documentMenuOpen}
             aria-haspopup="menu"
             aria-controls={documentMenuOpen ? 'architecture-menu' : undefined}

@@ -89,3 +89,34 @@ test('trace scope restricts parallel edges as well as nodes', () => {
   });
   assert.deepEqual(matches.edges.map(edge => edge.data.id), ['other']);
 });
+
+test('field searches, negation and quoted phrases can be combined', () => {
+  const names = query => filterLiveTopologyGraph(graph, { query }).nodes.map(n => n.data.label);
+  assert.deepEqual(names('name:"Web Server" type:ec2 -detail:postgres'), ['Web Server']);
+  assert.deepEqual(names('id:web -type:sg'), ['Web Server']);
+  assert.deepEqual(names('web -server'), ['Web traffic']);
+  assert.deepEqual(names('detail:"HTTPS ingress"'), ['Web traffic']);
+  assert.deepEqual(names('name:web type:ec'), []);
+  assert.deepEqual(names('name:"web ser'), ['Web Server']);
+  assert.deepEqual(names('"-web"'), ['Web Server', 'Web traffic']);
+  assert.ok(matchesLiveTopologyNode(graph.nodes[3], { query: 'type:"Security Group"', services: { sg: { heading: 'Security Group' } } }));
+});
+
+test('link counts use the full graph, ignore dangling edges and support range searches', () => {
+  const names = query => filterLiveTopologyGraph(graph, { query }).nodes.map(n => n.data.label);
+  assert.deepEqual(names('links:>=2 -links:>3'), ['Web Server']);
+  assert.deepEqual(names('links:<=1 type:rds'), ['Orders DB']);
+  assert.equal(names('links:<2').length, 3);
+  assert.equal(names('links:1').length, 3);
+  assert.equal(names('links:4').length, 0);
+  assert.equal(names('links:bad').length, 0);
+  assert.equal(filterLiveTopologyGraph({ ...graph, edges: [] }, { query: 'links:0' }).nodes.length, 4);
+});
+
+test('region defaults support older one-region scans and ordinary IPv6 addresses stay literal', () => {
+  const regional = { ...graph, regions: ['us-west-2'] };
+  assert.equal(filterLiveTopologyGraph(regional, { query: 'region:west' }).nodes.length, 4);
+  assert.equal(filterLiveTopologyGraph(graph, { defaultRegion: 'us-west-2', selectedRegions: ['us-west-2'] }).nodes.length, 4);
+  assert.ok(matchesLiveTopologyNode({ id: 'vpc-1', details: { arn: 'arn:aws:ec2:eu-west-1', ip: '2001:db8::1' } },
+    { query: 'arn:aws:ec2:eu-west-1 2001:db8::1' }));
+});

@@ -82,7 +82,21 @@ async function topology() {
   await text('1 of 11 resources · 0 of 11 connections');
   await page.keyboard.press('Enter');
   await click('Pin');
+  const resource = JSON.parse((await download('Export resource JSON')).toString());
+  assert.equal(resource.resource.resourceId, 'sample-api');
+  assert.equal(resource.connections.length, 2, 'Resource export includes connections hidden by the filter');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copied = value; } } });
+  });
+  await click('Copy resource ID');
+  assert.equal(await page.evaluate(() => window.copied), 'sample-api');
   await click('Clear filters');
+  await page.getByLabel('Visible connections').getByRole('button', { name: /App access/ }).click();
+  await page.getByRole('heading', { name: 'App access' }).waitFor();
+  await click('Previous resource');
+  await text('t3.medium');
+  await click('Next resource');
+  await page.getByRole('heading', { name: 'App access' }).waitFor();
   await click('Close resource details');
   await page.keyboard.press('Control+k');
   await page.getByRole('combobox', { name: 'Search commands and resources' }).fill('queue worker');
@@ -111,7 +125,7 @@ async function topology() {
   const png = await download('Export filtered PNG');
   assert.equal(png.subarray(1, 4).toString(), 'PNG');
   await click('Clear filters');
-  await click('Choose topology');
+  await page.getByRole('button', { name: /^Choose topology/ }).click();
   await page.getByRole('button', { name: /Regional replicas/ }).click();
   await click('Analyze');
   await click('Connection groups');
@@ -214,6 +228,51 @@ async function planning() {
   console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and four export formats');
 }
 
+async function savedFilters() {
+  const page = await openPage(1180, 740);
+  const { click, text, fits } = controls(page);
+  const modal = page.getByRole('dialog', { name: 'Filter resources' });
+  await page.keyboard.press('Control+Shift+f');
+  await modal.getByLabel('Filter query').fill('links:>=2 -name:worker');
+  await modal.getByRole('button', { name: /EC2 Instance/ }).click();
+  await text('1 of 11 resources');
+  await click('Save view');
+  await modal.getByLabel('View name').fill('Connected instances');
+  await click('Save and apply');
+  await text('1 of 11 resources · 0 of 11 connections');
+  await page.reload();
+  await page.getByRole('button', { name: /^Choose topology/ }).click();
+  await page.getByRole('button', { name: /Regional replicas/ }).click();
+  await text('2 regions');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and resources' }).fill('Connected instances');
+  await page.keyboard.press('Enter');
+  await text('2 of 12 resources · 0 of 12 connections');
+  await click('us-east-1 · 6');
+  await text('1 of 12 resources · 0 of 12 connections');
+  await click('eu-west-1 · 6');
+  await text('2 of 12 resources · 0 of 12 connections');
+  await click('Filters and saved views');
+  await modal.getByLabel('Filter query').fill('name:missing');
+  await text('0 of 12 resources');
+  await page.keyboard.press('Escape');
+  await text('2 of 12 resources · 0 of 12 connections');
+  await click('Clear filters');
+  await click('Filters and saved views');
+  await modal.getByRole('button', { name: /Saved views/ }).click();
+  await click('Apply view Connected instances');
+  await text('2 of 12 resources · 0 of 12 connections');
+  await click('Filters and saved views');
+  await modal.getByRole('button', { name: /Saved views/ }).click();
+  await click('Delete view Connected instances');
+  await click('Delete view');
+  await text('No saved views yet');
+  await click('Close filters');
+  await fits();
+  await page.close();
+  console.log('PASS saved views, multi-region filters, preview, quick actions and deletion');
+}
+
 async function desktop() {
   const page = await openPage(1100, 720, true);
   const { click, text, fits } = controls(page);
@@ -246,6 +305,7 @@ try {
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
   await planning();
+  await savedFilters();
   await desktop();
   assert.deepEqual(errors, []);
 } finally {

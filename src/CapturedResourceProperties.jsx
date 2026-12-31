@@ -1,5 +1,5 @@
 function formatDetailValue(value) {
-  if (Array.isArray(value)) return value.join(', ');
+  if (Array.isArray(value)) return value.map(formatDetailValue).join(', ');
   if (value && typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }

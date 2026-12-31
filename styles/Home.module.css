@@ -1162,24 +1162,6 @@
 .analysisGroup > p { margin-bottom: 8px; }
 .analysisGroup li:has(> details) { list-style: none; }
 .analysisGroup strong { margin-inline-start: 6px; color: var(--accent-ink); }
-.relatedResources { display: grid; gap: 4px; margin-top: 18px; color: var(--ink); }
-.relatedResources h3 { display: flex; align-items: baseline; gap: 7px; margin: 0 0 4px; font-size: 14px; }
-.relatedResources :is(small, p) { margin: 0; color: var(--muted); font-size: 12px; }
-.relatedResource {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  color: inherit;
-  background: var(--canvas-surface);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-}
-.relatedResource:is(:hover, :focus-visible) { border-color: var(--accent); background: var(--accent-soft); }
-.relatedResource > span:last-child { display: grid; gap: 2px; overflow-wrap: anywhere; min-width: 0; }
 .inventoryTable {
   width: 100%;
   min-width: 608px;
@@ -1263,8 +1245,6 @@
 .inventorySelection > span { flex: 1 0 130px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .inventoryPagination { flex-wrap: wrap; min-height: 42px; }
 .inventoryPagination small { color: var(--muted); font-size: 12px; }
-.nodeActions + .nodeActions { margin-top: -12px; }
-.nodeActions .secondaryBtn { flex: 1 0 auto; }
 .inventoryPagination {
   display: flex;
   justify-content: flex-end;
@@ -1589,14 +1569,12 @@
   color: var(--accent-ink);
   border-color: var(--accent);
 }
-.filterStrip, .nodeActions {
+.filterStrip {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
 }
-.nodeActions { margin-bottom: 18px; }
-.nodeActions button { font-size: 12px; padding-inline: 9px; }
 .filterStrip {
   padding: 7px 14px;
   border-bottom: 1px solid var(--line);
@@ -1950,3 +1928,28 @@
   .planningCanvasPanel { min-height: 375px; }
   .appShell .planningToolbar { padding-block: 4px; }
 }
+.regionFilterBar { flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; }
+.regionFilterBar button { border-radius: 7px; white-space: nowrap; }
+.regionFilterBar button[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.canvasTools { container-type: inline-size; }
+.liveResultControls { flex: 1 1 308px; justify-content: flex-end; }
+@container (max-width: 790px) {
+  .liveResultControls button[aria-haspopup=dialog] span { display: none; }
+}
+@container (max-width: 365px) {
+  .liveResultControls { gap: 5px; }
+  .liveResultControls .secondaryBtn { padding-inline: 8px; }
+  .liveResultControls .liveSearchBox { min-width: 100px; flex-basis: 112px; }
+  .liveSearchBox kbd { display: none; }
+  .liveResultControls .liveSearchBox input { padding-right: 4px; }
+}
+.planningInspector :is(.nodeNameField, .serviceTypeField, .connectionLabelField, .connectionList) > span {
+  color: var(--muted); font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
+}
+
+.endpointLink {
+  display: inline-flex; align-items: center; gap: 6px; text-align: left; padding: 0; font-weight: 600;
+  border: none; background: transparent; color: var(--accent); cursor: pointer; overflow-wrap: anywhere;
+}
+.endpointLink:hover { text-decoration: underline; }
+.detailsList + button { margin-top: 14px; }

@@ -70,30 +70,90 @@ export function normaliseLiveTopologyTypes(selectedTypes) {
   return new Set(values.map(normalise).filter(Boolean));
 }
 
-/**
- * Tests one Cytoscape-shaped topology node against a text query and/or
- * selected resource types. The text query covers label, id, type, and both
- * keys and values in details.
- */
-export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selectedRegions, includedIds, services } = {}) {
-  const data = dataFor(node);
-  const id = text(data.id).trim();
-  if (!id || (includedIds && !includedIds.has(id))) return false;
+// Quoted values may contain spaces. Only the supported prefixes have syntax,
+// so an ARN, IPv6 address or port in an ordinary search remains literal.
+function queryTerms(query) {
+  const raw = normalise(query).match(/(?:[^\s"]+|"[^"]*"?)+/g) || [];
+  return raw.map(token => {
+    const exclude = token.startsWith('-') && token.length > 1;
+    const value = exclude ? token.slice(1) : token;
+    const field = /^(name|id|type|region|detail|links):(.+)$/.exec(value);
+    const term = (field ? field[2] : value).replaceAll('"', '');
+    if (field?.[1] === 'links') {
+      const comparison = /^(>=|<=|<|>|=)?(\d+)$/.exec(term);
+      if (comparison) return { field: 'links', test: comparison[1], term: Number(comparison[2]), exclude };
+      return { field: 'any', term: value, exclude };
+    }
+    return { field: field?.[1] || 'any', term, exclude };
+  }).filter(item => item.term !== '');
+}
 
-  const selected = normaliseLiveTopologyTypes(selectedTypes);
-  const type = getLiveTopologyNodeType(node);
-  if (selected.size && !selected.has(normalise(type))) return false;
+export function connectionCounts(graph) {
+  const counts = new Map((graph?.nodes || []).map(node => [dataFor(node).id, 0]));
+  for (const edge of graph?.edges || []) {
+    const { source, target } = dataFor(edge);
+    if (!source || !target || !counts.has(source) || !counts.has(target)) continue;
+    counts.set(source, counts.get(source) + 1);
+    if (target !== source) counts.set(target, counts.get(target) + 1);
+  }
+  return counts;
+}
 
-  const selectedRegionSet = normaliseLiveTopologyTypes(selectedRegions);
-  const region = liveNodeRegion(data);
-  if (selectedRegionSet.size && !selectedRegionSet.has(normalise(region))) return false;
+function compareCount(count, test, value) {
+  if (count == null) return false;
+  if (test === '>') return count > value;
+  if (test === '<') return count < value;
+  if (test === '>=') return count >= value;
+  if (test === '<=') return count <= value;
+  return count === value;
+}
 
-  const queryText = normalise(query);
-  if (!queryText) return true;
-  const searchable = [data.label, id, data.resourceId, type, services?.[type]?.heading, region, detailSearchText(data.details)]
-    .map(normalise)
-    .join(' ');
-  return queryText.split(/\s+/).every(term => searchable.includes(term));
+// Compile once per query. Expensive property traversal is only needed for
+// general or detail terms, after cheaper selection and region checks.
+function nodeMatcher({ query, selectedTypes, selectedRegions, includedIds, services, counts, defaultRegion }, graph) {
+  const types = normaliseLiveTopologyTypes(selectedTypes);
+  const regions = normaliseLiveTopologyTypes(selectedRegions);
+  const terms = queryTerms(query);
+  const links = counts ?? (terms.some(item => item.field === 'links') ? connectionCounts(graph) : null);
+  const fallback = defaultRegion || (graph?.regions?.length === 1 ? graph.regions[0] : '');
+  return node => {
+    const data = dataFor(node);
+    const id = text(data.id).trim();
+    if (!id || (includedIds && !includedIds.has(id))) return false;
+    if (!types.size && !regions.size && !terms.length) return true;
+    const key = getLiveTopologyNodeType(node);
+    const type = normalise(key);
+    if (types.size && !types.has(type)) return false;
+    const region = normalise(liveNodeRegion(data, fallback));
+    if (regions.size && !regions.has(region)) return false;
+    if (!terms.length) return true;
+    const heading = normalise(services?.[key]?.heading);
+    const label = normalise(data.label);
+    const ids = normalise([id, data.resourceId].join(' '));
+    let details;
+    let combined;
+    return terms.every(({ field, term, test, exclude }) => {
+      let match;
+      if (field === 'links') match = compareCount(links.get(id), test, term);
+      else if (field === 'name') match = label.includes(term);
+      else if (field === 'id') match = ids.includes(term);
+      else if (field === 'type') match = type === term || heading === term;
+      else if (field === 'region') match = region.includes(term);
+      else {
+        details ??= normalise(detailSearchText(data.details));
+        if (field === 'detail') match = details.includes(term);
+        else {
+          combined ??= [label, ids, type, heading, region, details].join(' ');
+          match = combined.includes(term);
+        }
+      }
+      return match !== exclude;
+    });
+  };
+}
+
+export function matchesLiveTopologyNode(node, filters = {}) {
+  return nodeMatcher(filters)(node);
 }
 
 /**
@@ -104,7 +164,7 @@ export function filterLiveTopologyGraph(graph, filters = {}) {
   const source = isRecord(graph) ? graph : {};
   const nodes = Array.isArray(source.nodes) ? source.nodes : [];
   const edges = Array.isArray(source.edges) ? source.edges : [];
-  const retainedNodes = nodes.filter((node) => matchesLiveTopologyNode(node, filters));
+  const retainedNodes = nodes.filter(nodeMatcher(filters, graph));
   const retainedNodeIds = new Set(retainedNodes.map((node) => text(dataFor(node).id).trim()));
   const retainedEdges = edges.filter((edge) => {
     const data = dataFor(edge);

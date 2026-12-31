@@ -1,3 +1,5 @@
+import FilterDialog from './FilterDialog.jsx';
+import { loadViews, MAX_VIEW_QUERY, toggleChoice } from './savedViews.mjs';
 import { downloadBlob } from './download.mjs';
 import { centerNodes } from './planning/selection.mjs';
 import PlanningWorkspace from './PlanningWorkspace.jsx';
@@ -10,9 +12,9 @@ import CommandPalette from './CommandPalette.jsx';
 import Popover from './Popover.jsx';
 import Icon from './Icon.jsx';
 import TopologyAnalysis from './TopologyAnalysis.jsx';
-import CapturedResourceProperties from './CapturedResourceProperties.jsx';
+import ResourceDetails from './ResourceDetails.jsx';
 import ResourceInventory from './ResourceInventory.jsx';
-import { connectionCounts, inventoryResourceId, relationshipCsv, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
+import { connectionCounts, inventoryResourceId, relationshipCsv, resourceInventoryCsv, resourceInventoryRows, visitResource } from './resourceInventory.mjs';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSnapshotComparison, formatSavedScanTime, savedScanComparisonIssue, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
 import SnapshotComparison from './SnapshotComparison.jsx';
@@ -135,31 +137,8 @@ function toDisplayEdge(edge) {
   return { ...edge, data: { ...edgeData, fullLabel, displayLabel: getLiveEdgeDisplayLabel(fullLabel), visibleLabel: '' } };
 }
 
-function ConnectedResources({ graph, rows, selectedId, onSelect }) {
-  const [limit, setLimit] = useState(12);
-  const connections = useMemo(() => {
-    const byId = new Map(rows.map(row => [row.graphId, row]));
-    return graph.edges.flatMap(edge => {
-      const { source, target, id } = edge.data;
-      if (source !== selectedId && target !== selectedId) return [];
-      const outgoing = source === selectedId;
-      const row = byId.get(outgoing ? target : source);
-      return row ? [{ id, row, outgoing, label: toDisplayEdge(edge).data.fullLabel }] : [];
-    }).sort((a, b) => a.row.name.localeCompare(b.row.name) || a.id.localeCompare(b.id));
-  }, [graph, rows, selectedId]);
-  return <section className={styles.relatedResources} aria-label="Visible connections">
-    <h3>Visible connections <small>{connections.length}</small></h3>
-    {connections.slice(0, limit).map(({ id, row, outgoing, label }) =>
-      <button className={styles.relatedResource} type="button" key={id} onClick={() => onSelect(row)}>
-        <span aria-hidden="true">{outgoing ? '→' : '←'}</span>
-        <span><small>{outgoing ? 'To' : 'From'} · {label}</small><strong>{row.name}</strong>
-          {row.id !== row.name && <small>{row.id}</small>}
-        </span>
-      </button>)}
-    {!connections.length && <p>No connected resources in this view.</p>}
-    {connections.length > limit && <button type="button" className={styles.secondaryBtn} onClick={() => setLimit(limit + 12)}>Show more connections</button>}
-  </section>;
-}
+const describeEdge = edge => toDisplayEdge(edge).data.fullLabel;
+const emptyHistory = { ids: [], index: -1 };
 
 export default function App() {
   const [pins, setPins] = useState(() => new Set());
@@ -212,6 +191,8 @@ export default function App() {
   const [snapshotStale, setSnapshotStale] = useState(false);
   const [topologyWarnings, setTopologyWarnings] = useState([]);
   const [resourceCounts, setResourceCounts] = useState({});
+  const [savedViews, setSavedViews] = useState(() => loadViews());
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [liveSearch, setLiveSearch] = useState('');
   const [selectedLiveTypes, setSelectedLiveTypes] = useState([]);
   const [selectedLiveRegions, setSelectedLiveRegions] = useState([]);
@@ -219,6 +200,7 @@ export default function App() {
   const [liveView, setLiveView] = useState('canvas');
   const [retentionCount, setRetentionCount] = useState(20);
   const [snapshotAction, setSnapshotAction] = useState(null);
+  const [inspectionHistory, setInspectionHistory] = useState(emptyHistory);
   const [selectedNode, setSelectedNode] = useState(null);
   const [selectedEdge, setSelectedEdge] = useState(null);
   const [hoveredResource, setHoveredResource] = useState(null);
@@ -405,7 +387,8 @@ export default function App() {
     return true;
   }, []);
 
-  const inspectLiveNode = useCallback((node) => {
+  const inspectLiveNode = useCallback((node, historyIndex) => {
+    setInspectionHistory(current => historyIndex == null ? visitResource(current, node.id) : { ...current, index: historyIndex });
     setCollapsed(false);
     setComparison(null);
     setSelectedEdge(null);
@@ -650,6 +633,8 @@ export default function App() {
       setSelectedNode(null);
       setSelectedEdge({
         id: edge.id(),
+        sourceId: edge.source().id(),
+        targetId: edge.target().id(),
         label: edge.data('fullLabel'),
         source: edge.source().data('label') || inventoryResourceId(edge.source().data()),
         target: edge.target().data('label') || inventoryResourceId(edge.target().data())
@@ -698,9 +683,19 @@ export default function App() {
   const focusIds = useMemo(() => focus && neighborhoodIds(topologyGraph, focus.id, focus.hops), [focus, topologyGraph]);
   const includedIds = pinnedOnly ? pins : focusIds || resultScope?.ids;
   const counts = useMemo(() => topologyGraph && connectionCounts(topologyGraph), [topologyGraph]);
+  const topologyRegions = useMemo(() => graphRegions(topologyGraph, topologyContext?.region), [topologyGraph, topologyContext]);
+  const defaultRegion = topologyRegions.length === 1 ? topologyRegions[0] : '';
+  const regionCounts = useMemo(() => {
+    const totals = new Map();
+    for (const { data } of topologyGraph?.nodes || []) {
+      const region = liveNodeRegion(data, defaultRegion);
+      totals.set(region, (totals.get(region) || 0) + 1);
+    }
+    return totals;
+  }, [topologyGraph, defaultRegion]);
   const filteredTopologyGraph = useMemo(
-    () => filterLiveTopologyGraph(topologyGraph, { query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions, includedIds, services: SERVICE_MAP, edgeIds: resultScope?.edgeIds }),
-    [liveSearch, selectedLiveTypes, selectedLiveRegions, topologyGraph, includedIds, resultScope]
+    () => filterLiveTopologyGraph(topologyGraph, { query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions, includedIds, services: SERVICE_MAP, counts, defaultRegion, edgeIds: resultScope?.edgeIds }),
+    [liveSearch, selectedLiveTypes, selectedLiveRegions, topologyGraph, includedIds, resultScope, counts, defaultRegion]
   );
   filteredGraphRef.current = filteredTopologyGraph;
   const hasLiveFilters = Boolean(includedIds || liveSearch.trim() || selectedLiveTypes.length || selectedLiveRegions.length);
@@ -710,6 +705,20 @@ export default function App() {
     () => resourceInventoryRows(filteredTopologyGraph.nodes, topologyContext, SERVICE_MAP),
     [filteredTopologyGraph, topologyContext]
   );
+
+  const followHistory = direction => {
+    const index = inspectionHistory.index + direction;
+    const id = inspectionHistory.ids[index];
+    const resource = topologyGraph.nodes.find(node => node.data.id === id);
+    if (!resource) return;
+    inspectLiveNode(resource.data, index);
+    const cy = cyInstanceRef.current;
+    const node = cy?.getElementById(id);
+    if (!node?.length) return;
+    cy.elements(':selected').unselect();
+    node.select();
+    if (node.visible()) cy.stop().center(node);
+  };
 
   const inspectInventoryResource = ({ graphId, id, region }) => {
     const resource = filteredTopologyGraph.nodes.find(({ data }) => data.id === graphId);
@@ -797,6 +806,7 @@ export default function App() {
   const showTopology = useCallback((graph, context, snapshotId = '') => {
     setTopologyGraph(graph);
     setAnalysisSelection(null);
+    setInspectionHistory(emptyHistory);
     setSourcesOpen(false);
     setCollapsed(false);
     setExpanded(false);
@@ -837,6 +847,7 @@ export default function App() {
     setLiveView('canvas');
     setComparison(null);
     setStatus('');
+    setError(current => current === window.awsomeMigrationWarning ? current : '');
   }, [showTopology]);
 
   useEffect(() => {
@@ -1106,7 +1117,6 @@ export default function App() {
 
   const selectedNodeHidden = selectedNode && !filteredTopologyGraph.nodes.some((node) => node.data.id === selectedNode.id);
   const selectedEdgeHidden = selectedEdge && !filteredTopologyGraph.edges.some((edge) => edge.data.id === selectedEdge.id);
-  const topologyRegions = graphRegions(topologyGraph, topologyContext?.region);
   const toggleAdditionalRegion = (name) => {
     setAdditionalRegions((current) => current.includes(name) ? current.filter((item) => item !== name) : [...current, name]);
   };
@@ -1116,9 +1126,7 @@ export default function App() {
     setCustomRegion('');
   };
   const toggleLiveResourceType = (type) => {
-    setSelectedLiveTypes((current) => current.includes(type)
-      ? current.filter((selected) => selected !== type)
-      : [...current, type]);
+    setSelectedLiveTypes(current => toggleChoice(current, type));
   };
   const download = (blob, filename) => {
     downloadBlob(blob, filename);
@@ -1143,7 +1151,7 @@ export default function App() {
   };
 
   const exportRelationships = () => {
-    const csv = relationshipCsv(inventoryRows, filteredTopologyGraph.edges, edge => toDisplayEdge(edge).data.fullLabel);
+    const csv = relationshipCsv(inventoryRows, filteredTopologyGraph.edges, describeEdge);
     download(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'awsome-connections.csv');
   };
 
@@ -1155,6 +1163,19 @@ export default function App() {
     setResultScope(null);
     setPinnedOnly(false);
   };
+
+  function applyFilters(filters, fromSaved = false) {
+    if (fromSaved) {
+      clearLiveFilters();
+      closeSelection();
+      if (mode !== 'live' || analysisActive) goToView('canvas');
+    }
+    setLiveSearch(filters.query);
+    setSelectedLiveTypes(filters.selectedTypes);
+    setSelectedLiveRegions(filters.selectedRegions);
+    setFiltersOpen(false);
+    window.requestAnimationFrame(applyZoomedFit);
+  }
 
   const analyze = (view, start = selectedNode?.id, end) => {
     const exampleEnd = topologyContext?.example === 'regional' ? 4 : topologyGraph.nodes.length - 1;
@@ -1257,6 +1278,12 @@ export default function App() {
         setCommandsOpen(true);
         return;
       }
+      if (mode === 'live' && !sourceBusy && liveView !== 'analysis' && (event.metaKey || event.ctrlKey)
+        && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        setFiltersOpen(true);
+        return;
+      }
       if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,[contenteditable]')) return;
       if (mode !== 'live') return;
       if (event.key === '/' && searchInput.current) {
@@ -1272,7 +1299,7 @@ export default function App() {
     }
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [mode, expanded]);
+  }, [mode, expanded, liveView, sourceBusy]);
 
   const actions = commandsOpen && [
     { title: 'Open topology canvas', icon: 'network', run: () => goToView('canvas') },
@@ -1288,12 +1315,17 @@ export default function App() {
       setSourcesOpen(true);
     } }] : []),
     ...(mode === 'live' && !analysisActive ? [
+      ...(!sourceBusy ? [{ title: 'Filters and saved views', icon: 'filter', shortcut: 'Ctrl Shift F', run: () => setFiltersOpen(true) }] : []),
       { title: 'Find a resource', icon: 'search', shortcut: '/', run: () => searchInput.current?.select() },
       ...(liveView === 'canvas' ? [{ title: 'Fit topology to view', icon: 'fit', shortcut: '0', run: applyZoomedFit }] : []),
       ...(hasLiveFilters ? [{ title: 'Clear filters', icon: 'filter', run: clearLiveFilters }] : [])
     ] : []),
     { title: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', icon: theme === 'light' ? 'moon' : 'sun', run: toggleTheme }
   ].map(action => ({ ...action, group: 'Quick actions' })).concat(
+    sourceBusy ? [] : savedViews.views.map(view => ({
+      group: 'Saved views', title: view.name, icon: 'bookmark', detail: view.query,
+      run: () => applyFilters(view, true)
+    })),
     planning.librarySummaries.map(item => ({
       group: 'Architectures', title: item.name, detail: `${item.nodeCount} services`, icon: 'layers',
       run: () => { planning.openArchitecture(item.id); switchMode('planning'); }
@@ -1306,13 +1338,18 @@ export default function App() {
 
   return <main className={styles.appShell} data-theme={theme}>
     <section className={styles.mainView}>
+      {filtersOpen && topologyGraph && <FilterDialog
+        initial={{ query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions }}
+        graph={topologyGraph} regions={topologyRegions} services={SERVICE_MAP} counts={counts} resourceCounts={resourceCounts}
+        includedIds={includedIds} edgeIds={resultScope?.edgeIds} saved={savedViews}
+        onSave={views => setSavedViews({ views })} onApply={applyFilters} onClose={() => setFiltersOpen(false)}/>}
       {commandsOpen && <CommandPalette actions={actions} graph={topologyGraph} context={topologyContext} services={SERVICE_MAP}
         onResource={data => { setMode('live'); revealPin(data); }} onClose={() => setCommandsOpen(false)}/>}
       <header className={styles.topbar}>
         <div className={styles.brandLockup}><span className={styles.brandMark}><img src={logo} alt="" aria-hidden="true" draggable="false" /></span><div><span className={styles.brandName}>awsome</span></div></div>
         <nav className={styles.modeSwitch} aria-label="Workspace mode"><button type="button" className={mode === 'live' ? styles.modeActive : ''} aria-pressed={mode === 'live'} onClick={() => switchMode('live')}><Icon name="network" size={15} />Topology</button><button type="button" className={mode === 'planning' ? styles.modeActive : ''} aria-pressed={mode === 'planning'} onClick={() => switchMode('planning')}><Icon name="grid" size={14} />Planner</button></nav>
         <div className={styles.topbarMeta}>
-          <button type="button" className={styles.quickFind} onClick={() => setCommandsOpen(true)} aria-label="Quick actions" title="Quick actions (Ctrl+K)">
+          <button type="button" className={styles.quickFind} onClick={() => setCommandsOpen(true)} aria-label="Quick actions Ctrl K" aria-keyshortcuts="Control+k Meta+k" title="Quick actions (Ctrl+K)">
             <Icon name="search" size={17}/> <span>Quick actions</span> <kbd>Ctrl K</kbd>
           </button>
           {mode === 'live' && <span className={styles.connectionState}>
@@ -1326,7 +1363,7 @@ export default function App() {
       <div className={styles.workspaceHeading}>
         <div className={styles.topologyTitle}>
           <h1>
-            <Popover label="Choose topology" disabled={sourceBusy} className={styles.sourceTrigger}
+            <Popover label={`Choose topology, ${isSample ? topologyContext.title : topologyContext?.profile || 'Live topology'}`} disabled={sourceBusy} className={styles.sourceTrigger}
               trigger={<>{isSample ? topologyContext.title : topologyContext?.profile || 'Live topology'} <Icon name="chevronDown" size={19}/></>}>
               {close => <>
                 <strong>Sample topologies</strong>
@@ -1433,7 +1470,12 @@ export default function App() {
       ) : null}
       {snapshotStale && !loading && topologyContext ? <div className={styles.warningBanner} role="status"><Icon name="info" size={17} /><div><strong>Showing a previous snapshot</strong><p>The latest load failed. This graph still shows {topologyContext.profile} in {topologyContext.region} from {new Date(topologyContext.loadedAt).toLocaleString()}.</p></div></div> : null}
       {topologyWarnings.length ? <section className={styles.warningBanner} role="status" aria-live="polite" aria-label="Incomplete AWS inventory warnings"><Icon name="info" size={17} /><div><strong>{snapshotStale ? 'Previous snapshot had incomplete inventory' : 'Topology loaded with incomplete inventory'}</strong><p>Some AWS resources could not be read. The displayed topology includes all successfully discovered resources.</p><ul>{topologyWarnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></div></section> : null}
-      {!analysisActive && topologyRegions.length > 1 ? <div className={styles.regionFilterBar} role="group" aria-label="Filter topology by region"><span>Regions</span><button type="button" aria-pressed={!selectedLiveRegions.length} className={!selectedLiveRegions.length ? styles.regionFilterActive : ''} onClick={() => setSelectedLiveRegions([])}>All</button>{topologyRegions.map((name) => <button key={name} type="button" aria-pressed={selectedLiveRegions.length === 1 && selectedLiveRegions[0] === name} className={selectedLiveRegions.length === 1 && selectedLiveRegions[0] === name ? styles.regionFilterActive : ''} onClick={() => setSelectedLiveRegions([name])}>{name} · {topologyGraph.nodes.filter((node) => liveNodeRegion(node.data) === name).length}</button>)}</div> : null}
+      {!analysisActive && topologyRegions.length > 1 && <div className={styles.regionFilterBar} role="group" aria-label="Filter topology by region">
+        <span>Regions</span>
+        <button type="button" aria-pressed={!selectedLiveRegions.length} onClick={() => setSelectedLiveRegions([])}>All</button>
+        {topologyRegions.map(name => <button type="button" key={name} aria-pressed={selectedLiveRegions.includes(name)}
+          onClick={() => setSelectedLiveRegions(current => toggleChoice(current, name))}>{name} · {regionCounts.get(name) || 0}</button>)}
+      </div>}
       <div className={styles.status} role="status">
         {status ? <><span className={`${styles.statusDot} ${loading ? styles.statusDotLoading : ''}`} />{status}</> : null}
       </div>
@@ -1448,7 +1490,7 @@ export default function App() {
             {!analysisActive && <div className={styles.liveResultControls}>
               <label className={styles.liveSearchBox}><Icon name="search" size={17} />
                 <input type="search" ref={searchInput} value={liveSearch} onChange={event => setLiveSearch(event.target.value)}
-                  disabled={loading} placeholder="Find a resource…" aria-label="Search live topology resources"
+                  disabled={loading} maxLength={MAX_VIEW_QUERY} placeholder="Find a resource…" aria-label="Search live topology resources"
                   onKeyDown={event => {
                     if (event.key === 'Escape') { event.preventDefault(); setLiveSearch(''); event.currentTarget.blur(); }
                     if (event.key === 'Enter' && inventoryRows.length) {
@@ -1458,6 +1500,9 @@ export default function App() {
                   }} />
                 {!liveSearch && <kbd>/</kbd>}
               </label>
+              <button type="button" className={styles.secondaryBtn} aria-label="Filters and saved views"
+                aria-haspopup="dialog" title="Filters and saved views (Ctrl+Shift+F)" disabled={sourceBusy}
+                onClick={() => setFiltersOpen(true)}><Icon name="filter"/><span>Filters</span></button>
               <button type="button" className={styles.secondaryBtn} aria-pressed={pinnedOnly}
                 disabled={!pins.size && !pinnedOnly} title={pins.size ? 'Show only pinned resources' : 'Pin a resource from its details first'}
                 onClick={() => {
@@ -1480,6 +1525,8 @@ export default function App() {
             {selectedLiveTypes.map(type => <button type="button" key={type} onClick={() => toggleLiveResourceType(type)}>
               {SERVICE_MAP[type]?.heading || type} ×
             </button>)}
+            {selectedLiveRegions.filter(name => topologyRegions.length === 1 || !topologyRegions.includes(name)).map(name =>
+              <button type="button" key={name} onClick={() => setSelectedLiveRegions(current => toggleChoice(current, name))}>{name} ×</button>)}
             <button type="button" onClick={clearLiveFilters}>Clear filters</button>
           </div>}
           {!topologyStats && !loading ? <div className={styles.welcome}>
@@ -1537,34 +1584,35 @@ export default function App() {
               setComparison(null);
               if (comparison.manual && !compareButtonRef.current?.disabled) compareButtonRef.current?.focus();
             }}
-          /> : selectedNode ? <>
+          /> : selectedNode ? <ResourceDetails
+            node={selectedNode} service={selectedService} context={topologyContext} graph={topologyGraph}
+            visible={filteredTopologyGraph} rows={inventoryRows} hidden={selectedNodeHidden}
+            inventory={inventoryActive} pinned={pins.has(selectedNode.id)} history={inspectionHistory}
+            onClose={closeSelection} onSelect={inspectInventoryResource} onReveal={revealPin}
+            onTogglePin={togglePin} onFocus={focusResource} onAnalyze={analyze} onHistory={followHistory} describe={describeEdge}
+          /> : selectedEdge ? <>
             <div className={styles.inspectorHeader}>
-              <div className={styles.resourceType}><i style={{ backgroundColor: selectedService.fallbackColor }} />{selectedService.heading}</div>
-              <button className={styles.closeButton} type="button" onClick={closeSelection} aria-label="Close resource details"><Icon name="close" size={15} /></button>
-            </div>
-            <h2>{selectedNode.label || selectedNode.resourceId}</h2>
-            {selectedNodeHidden && <p className={styles.filteredSelectionNote}>Hidden by the current filter</p>}
-            <div className={styles.nodeActions}>
-              <button type="button" className={styles.secondaryBtn} onClick={() => togglePin(selectedNode.id)} aria-pressed={pins.has(selectedNode.id)}>
-                <Icon name="pin" />{pins.has(selectedNode.id) ? 'Unpin' : 'Pin'}
+              <div className={styles.resourceType}><Icon name="link"/>Relationship</div>
+              <button className={styles.closeButton} type="button" onClick={closeSelection} aria-label="Close relationship details">
+                <Icon name="close" size={15}/>
               </button>
-              <button type="button" className={styles.secondaryBtn} onClick={() => focusResource(selectedNode, 1)}
-                title="Replace filters with this resource and its direct connections"><Icon name="network" />Focus connections</button>
             </div>
-            <div className={styles.nodeActions}>
-              <button type="button" className={styles.secondaryBtn} onClick={() => analyze('path')}><Icon name="route"/>Trace a path</button>
-              <button type="button" className={styles.secondaryBtn} onClick={() => analyze('compare')}><Icon name="compare"/>Compare</button>
-            </div>
+            <h2>{selectedEdge.label}</h2>
+            {selectedEdgeHidden && <p className={styles.filteredSelectionNote}>Hidden by the current filter</p>}
             <dl className={styles.detailsList}>
-              <div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div>
-              <div><dt>Resource type</dt><dd>{selectedService.heading}</dd></div>
-              <CapturedResourceProperties details={selectedNode.details} />
-              <div><dt>Region</dt><dd>{selectedNode.region || topologyContext?.region || 'unknown'}</dd></div>
-              <div><dt>Profile</dt><dd>{topologyContext?.profile || 'unknown'}</dd></div>
+              {[['From', 'source'], ['To', 'target']].map(([label, key]) => <div key={key}>
+                <dt>{label}</dt>
+                <dd><button type="button" className={styles.endpointLink} onClick={() => {
+                  const resource = topologyGraph.nodes.find(node => node.data.id === selectedEdge[key + 'Id']);
+                  if (resource) revealPin(resource.data);
+                }}>{selectedEdge[key]}<Icon name="arrowRight"/></button></dd>
+              </div>)}
             </dl>
-            <ConnectedResources key={selectedNode.id} graph={filteredTopologyGraph} rows={inventoryRows}
-              selectedId={selectedNode.id} onSelect={inspectInventoryResource} />
-          </> : selectedEdge ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: '#6964e2' }} />Relationship</div><button className={styles.closeButton} type="button" onClick={closeSelection} aria-label="Close relationship details"><Icon name="close" size={15} /></button></div><h2>{selectedEdge.label}</h2>{selectedEdgeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>From</dt><dd>{selectedEdge.source}</dd></div><div><dt>To</dt><dd>{selectedEdge.target}</dd></div></dl></> : topologyGraph && <TopologyOverview
+            <button type="button" className={styles.secondaryBtn}
+              onClick={() => analyze('compare', selectedEdge.sourceId, selectedEdge.targetId)}>
+              <Icon name="compare"/>Compare endpoints
+            </button>
+          </> : topologyGraph && <TopologyOverview
             graph={topologyGraph} visible={filteredTopologyGraph} filtered={hasLiveFilters}
             counts={resourceCounts} services={SERVICE_MAP} selectedTypes={selectedLiveTypes}
             toggleType={toggleLiveResourceType} onCollapse={() => setCollapsed(true)} pins={pins} onSelect={revealPin} onUnpin={togglePin} />}
