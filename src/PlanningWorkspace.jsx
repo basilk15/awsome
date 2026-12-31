@@ -1,5 +1,5 @@
 import PlanSummary from './planning/PlanSummary.jsx';
-import { boundsOf, boxSelection, centerNodes, copySelection, rowOrColumn, translateSelection, translation } from './planning/selection.mjs';
+import { boundsOf, boxSelection, centerNodes, copySelection, pasteSelection, rowOrColumn, selectionSnapshot, translateSelection, translation } from './planning/selection.mjs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LayoutMenu } from './CanvasTools.jsx';
 import { arrangeGraph } from './graphLayout.mjs';
@@ -326,6 +326,8 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     createArchitectureFromGraph,
     duplicateArchitecture,
     importArchitecture,
+    clipboard,
+    setClipboard,
     terraformReview,
     finishTerraformReview,
     exportArchitecture,
@@ -343,6 +345,12 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
   const selectedId = selectedNodes.length === 1 ? selectedNodes[0].id : null;
   const setSelectedId = useCallback(id => setSelection(new Set(id ? [id] : [])), []);
   const [editorIssue, setEditorIssue] = useState('');
+  const [copyNotice, setCopyNotice] = useState('');
+  useEffect(() => {
+    if (!copyNotice) return;
+    const timer = window.setTimeout(() => setCopyNotice(''), 4500);
+    return () => window.clearTimeout(timer);
+  }, [copyNotice, clipboard]);
   const [snap, setSnap] = useState(false);
   const [showLabels, setShowLabels] = useState(true);
   const noteEdited = useRef(false);
@@ -481,6 +489,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
   useEffect(() => {
     setSelectedId(null);
     setEditorIssue('');
+    setCopyNotice('');
     setCanvasTool('select');
     setConnectionDrag(null);
     setConnectionSourceId(null);
@@ -696,7 +705,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      if (terraformReview || templatesOpen || comparisonDialogRef.current?.open || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('dialog[open]') || event.defaultPrevented || event.isComposing) return;
       const direction = getKeyboardZoomDirection(event);
       const reset = (event.ctrlKey || event.metaKey) && event.key === '0';
       if (!direction && !reset) return;
@@ -707,7 +716,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     };
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [templatesOpen, terraformReview, zoomPlanningCanvas]);
+  }, [zoomPlanningCanvas]);
 
   const automaticPosition = (source) => {
     const canvas = canvasRef.current;
@@ -861,7 +870,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     const { clientX, clientY } = event;
     const targetId = connectionNodeAt(clientX, clientY);
     if (!point && targetId === sourceId && Math.hypot(clientX - startX, clientY - startY) < 6) {
-      event.target.closest('[data-planning-node-id]')?.focus();
+      event.target.closest('[data-planning-node-id]')?.querySelector('button')?.focus({ preventScroll: true });
       activateNode(sourceId);
     } else {
       setConnectionSourceId(null);
@@ -1115,12 +1124,26 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     setConnectionDrag(null);
   }, [setEdges, setNodes, setSelectedId]);
 
-  function duplicateGroup() {
+  function copyServices() {
+    const copied = selectionSnapshot(nodes, edges, selection);
+    if (!copied.nodes.length) return;
+    setClipboard(copied);
+    setCopyNotice(`Copied ${copied.nodes.length} ${copied.nodes.length === 1 ? 'service' : 'services'}. Paste in any plan with Ctrl+V.`);
+  }
+
+  function insertServices(duplicate) {
     const freshId = () => window.crypto?.randomUUID?.() || `copy-${Date.now()}-${Math.random()}`;
-    const result = copySelection(nodes, edges, new Set(selectedNodes.map(node => node.id)), freshId);
+    const result = duplicate
+      ? copySelection(nodes, edges, selection, freshId)
+      : pasteSelection(nodes, edges, clipboard, freshId);
     if (!result) return;
     if (result.error) { setEditorIssue(result.error); return; }
     setEditorIssue('');
+    setCopyNotice('');
+    setDetailsHidden(false);
+    setCanvasTool('select');
+    setConnectionSourceId(null);
+    setConnectionDrag(null);
     setNodes([...nodes, ...result.copies]);
     setEdges([...edges, ...result.links]);
     setSelection(new Set(result.copies.map(node => node.id)));
@@ -1163,6 +1186,11 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
       if (isEditing && !(target === serviceTypeSelectRef.current && isUndoRedoShortcut)) return;
 
       const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'o' && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (!event.repeat) importInputRef.current?.click();
+        return;
+      }
       if (modifier && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         if (event.shiftKey) redo();
@@ -1175,6 +1203,11 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
         return;
       }
       if (event.defaultPrevented || event.isComposing || canvasTool !== 'select' || nodeInteractionRef.current) return;
+      if (modifier && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'v' && clipboard) {
+        event.preventDefault();
+        if (!event.repeat) insertServices(false);
+        return;
+      }
       if (modifier && event.key.toLowerCase() === 'a' && nodes.length) {
         event.preventDefault();
         setSelection(new Set(nodes.map(node => node.id)));
@@ -1185,10 +1218,15 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
         else setSelectedId(null);
       }
       if (!selectedNodes.length) return;
+      if (modifier && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
+        event.preventDefault();
+        if (!event.repeat) copyServices();
+        return;
+      }
       if (modifier && event.key.toLowerCase() === 'd') {
         event.preventDefault();
         if (selectedId) duplicateSelectedService();
-        else duplicateGroup();
+        else insertServices(true);
       }
       if (!modifier && (event.key === 'Delete' || event.key === 'Backspace')) {
         event.preventDefault();
@@ -1326,6 +1364,8 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
               setTemplatesOpen(true);
             }}><Icon name="grid" size={15} /> New from template</button>
             <button className={styles.quietBtn} type="button" onClick={() => importInputRef.current?.click()}><Icon name="upload" size={15} /> Import JSON</button>
+            {clipboard && <button className={styles.quietBtn} type="button" onClick={() => insertServices(false)}
+              title="Paste into this architecture (Ctrl+V)" aria-keyshortcuts="Control+v Meta+v"><Icon name="copy" size={15}/> Paste {clipboard.nodes.length} {clipboard.nodes.length === 1 ? 'service' : 'services'}</button>}
             <button className={styles.quietBtn} type="button" onClick={exportArchitecture}><Icon name="download" size={15} /> Export JSON</button>
             <button className={styles.quietBtn} type="button" disabled={exporting || !nodes.length} onClick={() => exportPlan('png')}><Icon name="download" size={15} /> Export PNG</button>
             <button className={styles.quietBtn} type="button" disabled={exporting || !nodes.length} onClick={() => exportPlan('svg')}><Icon name="download" size={15} /> Export SVG</button>
@@ -1347,7 +1387,11 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
       <p>{editorIssue}</p><button type="button" className={styles.closeButton} onClick={() => setEditorIssue('')} aria-label="Dismiss message"><Icon name="close"/></button>
     </div>}
     {feedback && !routineSaveFeedback ? <div className={`${styles.planningFeedback} ${styles[`planningFeedback${feedback.type.charAt(0).toUpperCase()}${feedback.type.slice(1)}`]}`} role={feedback.type === 'error' ? 'alert' : 'status'}><Icon name={feedback.type === 'error' ? 'info' : 'layers'} size={14} /><span>{feedback.text}</span></div> : null}
-    {terraformReview ? <TerraformPlanReview review={terraformReview} onFinish={finishTerraformReview}
+    {terraformReview ? <TerraformPlanReview review={terraformReview} onFinish={importGraph => {
+      const error = finishTerraformReview(importGraph);
+      if (importGraph && !error) pendingFit.current = true;
+      return error;
+    }}
       onClose={() => fileActionsTriggerRef.current?.focus()} /> : null}
     <div className={styles.planningLayout} data-palette-hidden={paletteHidden} style={{ '--palette-width': `${paletteWidth}px` }}>
       {!paletteHidden && <aside ref={paletteRef} className={`${styles.servicePalette} ${removalHover ? styles.servicePaletteRemovalTarget : ''}`} aria-label="AWS service palette">
@@ -1512,7 +1556,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
             <span title="Scroll on the canvas to zoom">{Math.round(canvasZoom * 100)}%</span>
             <button type="button" className={styles.quietBtn} aria-label="Zoom in" onClick={() => zoomPlanningCanvas(1.2)} disabled={canvasZoom >= MAX_PLANNING_ZOOM}><Icon name="plus"/></button>
           </div>
-          <span role="status">{connectionHint}</span>
+          <span role="status">{copyNotice || connectionHint}</span>
           <label><input type="checkbox" checked={snap} onChange={event => setSnap(event.target.checked)}/> Snap to grid</label>
           {nodes.length > 0 && <PlanOverview canvasRef={canvasRef} nodes={displayNodes} selection={selection}
             zoom={canvasZoom} pan={displayPan} onPan={setCanvasPan} />}
@@ -1527,7 +1571,9 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
           <p>Drag the group or use the arrow keys to move it.</p>
           <button className={styles.secondaryBtn} type="button" onClick={() => lineUp(true)}><Icon name="arrowRight"/>Arrange in a row</button>
           <button className={styles.secondaryBtn} type="button" onClick={() => lineUp(false)}><Icon name="list"/>Arrange in a column</button>
-          <button className={styles.secondaryBtn} type="button" onClick={duplicateGroup}><Icon name="copy"/>Duplicate group</button>
+          <button className={styles.secondaryBtn} type="button" onClick={copyServices}
+            title="Copy to any architecture (Ctrl+C)" aria-keyshortcuts="Control+c Meta+c"><Icon name="copy"/>Copy group</button>
+          <button className={styles.secondaryBtn} type="button" onClick={() => insertServices(true)}><Icon name="layers"/>Duplicate group</button>
           <small>Copies include internal connections and notes. Imported resource links stay with the originals.</small>
           <button className={styles.dangerBtn} type="button" onClick={() => removeSelection(selection)}><Icon name="trash"/>Remove selected</button>
         </section> : selectedNode && selectedNodeService ? <>
@@ -1580,6 +1626,10 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
               <small>{edge.source === selectedNode.id ? 'To' : 'From'}</small> {otherNode?.name || 'service'}
             </button><button type="button" onClick={() => removeEdge(edge.id)} aria-label={`Remove connection with ${otherNode?.name || 'service'}`} title="Remove connection"><Icon name="close" size={13} /></button></div><PlanningConnectionLabelField edge={edge} otherNodeName={otherNode?.name} onCommit={updateConnectionLabel} /></div>;
           })}</div> : null}
+          <button className={styles.duplicateBtn} type="button" onClick={copyServices}
+            title="Copy to any architecture (Ctrl+C)" aria-keyshortcuts="Control+c Meta+c">
+            <Icon name="copy" size={15} /> Copy service
+          </button>
           <button className={styles.duplicateBtn} type="button" onClick={duplicateSelectedService}
             disabled={serviceLimitReached}
             title={serviceLimitReached ? 'Architecture service limit reached' : 'Create an unconnected copy on the canvas'}>

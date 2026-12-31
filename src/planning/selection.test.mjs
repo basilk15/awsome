@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boundsOf, boxSelection, copySelection, rowOrColumn, translateSelection, translation } from './selection.mjs';
+import { boundsOf, boxSelection, copySelection, pasteSelection, rowOrColumn, selectionSnapshot, translateSelection, translation } from './selection.mjs';
 import { isSourceLinkedPlanningNode } from '../planningDocument.mjs';
 
 const nodes = ['a', 'b', 'c'].map((id, i) => ({
@@ -48,4 +48,30 @@ test('a selection box uses the current zoom and pan and counts partial overlaps'
   const pan = { x: -10, y: -20 };
   assert.deepEqual(boxSelection(nodes, { left: 15, top: 8, width: 120, height: 72 }, .5, pan), ids);
   assert.deepEqual(boxSelection(nodes, { left: 95, top: 12, width: 10, height: 32 }, .5, pan), new Set());
+});
+
+test('pasting across architectures keeps the design and drops all source identities', () => {
+  const original = nodes.map(n => ({ ...n, profile: 'private-profile', liveNodeId: 'private-node' }));
+  const group = selectionSnapshot(original, edges, ids);
+  original[0].note = 'Changed after copying';
+  assert.doesNotMatch(JSON.stringify(group), /private|terraform|provenance|imported/);
+  let seq = 0;
+  const makeId = () => 'pasted-' + ++seq;
+  const first = pasteSelection([], [], group, makeId);
+  assert.deepEqual(first.copies.map(n => n.name), ['Service a', 'Service b']);
+  assert.equal(first.copies[0].note, 'Design decision');
+  assert.equal(first.copies[1].x, nodes[1].x);
+  assert.deepEqual(first.links, [{ id: 'pasted-3', source: 'pasted-1', target: 'pasted-2', label: 'Calls' }]);
+  const second = pasteSelection(first.copies, first.links, group, makeId);
+  assert.equal(second.links[0].target, 'pasted-5');
+  assert.ok(boundsOf(second.copies).left > boundsOf(first.copies).right);
+  assert.equal(second.copies[1].y - second.copies[0].y, 120);
+});
+
+test('a rejected paste makes no IDs or partial changes to the destination', () => {
+  const group = selectionSnapshot(nodes, edges, ids);
+  assert.equal(pasteSelection(nodes, edges, selectionSnapshot(nodes, edges, new Set())), null);
+  assert.match(pasteSelection(Array(1999), [], group).error, /size limit/);
+  assert.match(pasteSelection([], Array(5000), group).error, /size limit/);
+  assert.match(pasteSelection([{ x: 0, y: 0, width: 3000, height: 3000 }], [], group).error, /No room/);
 });

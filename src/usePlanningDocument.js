@@ -1,3 +1,4 @@
+import { centerNodes } from './planning/selection.mjs';
 import { downloadBlob } from './download.mjs';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -70,6 +71,8 @@ export default function usePlanningDocument(serviceCatalog) {
   const [lastSavedAt, setLastSavedAt] = useState(initialLoad.restored ? initialLoad.document.updatedAt : null);
   const [saveIssue, setSaveIssue] = useState(null);
   const [librarySummaries, setLibrarySummaries] = useState(initialLibrary.summaries || []);
+  // Keep copies across document and workspace switches for this session only.
+  const [clipboard, setClipboard] = useState(null);
   const [terraformReview, setTerraformReview] = useState(null);
   const [, setHistoryVersion] = useState(0);
   const latestDocumentRef = useRef(planningDocument);
@@ -401,7 +404,7 @@ export default function usePlanningDocument(serviceCatalog) {
       incomplete ? 'Terraform marked this plan incomplete.' : ''
     ].filter(Boolean).join(' ');
     try {
-      createArchitectureFromGraph({ nodes, edges }, name, message);
+      createArchitectureFromGraph({ nodes: centerNodes(nodes), edges }, name, message);
     } catch (error) {
       return `Could not import the architecture. ${error.message}`;
     }
@@ -447,6 +450,8 @@ export default function usePlanningDocument(serviceCatalog) {
     createNewArchitecture,
     duplicateArchitecture,
     importArchitecture,
+    clipboard,
+    setClipboard,
     terraformReview,
     finishTerraformReview,
     exportArchitecture,

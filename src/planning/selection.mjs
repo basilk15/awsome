@@ -45,7 +45,7 @@ export function rowOrColumn(nodes, ids, row) {
 function freeSpot(nodes, bounds) {
   const { left, top, right, bottom, width, height } = bounds;
   const candidates = [
-    [right + gap, top], [left, bottom + gap], [left - width - gap, top], [left, top - height - gap]
+    [left, top], [right + gap, top], [left, bottom + gap], [left - width - gap, top], [left, top - height - gap]
   ];
   for (let y = gap; y + height <= size; y += height + gap) {
     for (let x = gap; x + width <= size; x += width + gap) candidates.push([x, y]);
@@ -55,29 +55,43 @@ function freeSpot(nodes, bounds) {
       n.y + n.height + gap <= y || y + height + gap <= n.y));
 }
 
-export function copySelection(nodes, edges, ids, makeId) {
+// The planner clipboard lives only in memory. Keep local indexes for the
+// internal links, never AWS identities, source fields or document IDs.
+export function selectionSnapshot(nodes, edges, ids) {
   const group = nodes.filter(node => ids.has(node.id));
-  const internal = edges.filter(edge => ids.has(edge.source) && ids.has(edge.target));
-  if (!group.length) return null;
-  if (nodes.length + group.length > MAX_PLANNING_NODES || edges.length + internal.length > MAX_PLANNING_EDGES) {
+  const index = new Map(group.map((node, i) => [node.id, i]));
+  return {
+    nodes: group.map(({ name, serviceKey, x, y, width, height, note }) => ({
+      name, serviceKey, x, y, width, height, ...(note ? { note } : {})
+    })),
+    edges: edges.filter(({ source, target }) => index.has(source) && index.has(target))
+      .map(({ source, target, label }) => ({
+        source: index.get(source), target: index.get(target), ...(label ? { label } : {})
+      }))
+  };
+}
+
+export function pasteSelection(nodes, edges, group, makeId, duplicate = false) {
+  if (!group?.nodes.length) return null;
+  if (nodes.length + group.nodes.length > MAX_PLANNING_NODES || edges.length + group.edges.length > MAX_PLANNING_EDGES) {
     return { error: 'The copy would exceed the architecture size limit.' };
   }
-  const bounds = boundsOf(group);
+  const bounds = boundsOf(group.nodes);
   const point = freeSpot(nodes, bounds);
   if (!point) return { error: 'No room for this group. Try a smaller selection or compact the diagram.' };
-  const mapped = new Map(group.map(node => [node.id, makeId()]));
   const suffix = ' (copy)';
-  // A copy is a new design. Do not duplicate AWS identities, Terraform
-  // addresses or provenance on services or their internal connections.
-  const copies = group.map(({ id, name, serviceKey, x, y, width, height, note }) => ({
-    id: mapped.get(id), serviceKey, width, height, x: x + point[0] - bounds.left, y: y + point[1] - bounds.top,
-    name: name.slice(0, MAX_PLANNING_NODE_NAME_LENGTH - suffix.length).trimEnd() + suffix,
-    ...(note ? { note } : {})
+  const copies = group.nodes.map(node => ({
+    ...node, id: makeId(), x: node.x + point[0] - bounds.left, y: node.y + point[1] - bounds.top,
+    name: duplicate ? node.name.slice(0, MAX_PLANNING_NODE_NAME_LENGTH - suffix.length).trimEnd() + suffix : node.name
   }));
-  const links = internal.map(({ source, target, label }) => ({
-    id: makeId(), source: mapped.get(source), target: mapped.get(target), ...(label ? { label } : {})
+  const links = group.edges.map(({ source, target, label }) => ({
+    id: makeId(), source: copies[source].id, target: copies[target].id, ...(label ? { label } : {})
   }));
   return { copies, links };
+}
+
+export function copySelection(nodes, edges, ids, makeId) {
+  return pasteSelection(nodes, edges, selectionSnapshot(nodes, edges, ids), makeId, true);
 }
 
 export function centerNodes(nodes) {

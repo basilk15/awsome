@@ -257,6 +257,110 @@ async function planning() {
   console.log('PASS templates, favorites, keyboard, multi-select, group history, notes, local saves and four export formats');
 }
 
+async function transfer() {
+  const page = await openPage(1380, 820);
+  const { click, button, text, download } = controls(page);
+  const cards = page.locator('[data-planning-node]');
+  const file = () => page.locator('summary').filter({ hasText: /^File/ }).click();
+  await click('Planner');
+  await click('Browse all 9 templates');
+  await page.getByRole('dialog').getByRole('button', { name: /^Serverless API/ }).click();
+  const api = button('HTTP API architecture node');
+  const data = button('App data architecture node');
+  await click('Connect');
+  await api.click();
+  await data.click();
+  await page.keyboard.press('Escape');
+  const label = page.getByLabel('Connection label with App data', { exact: true });
+  await label.fill('Stores events');
+  await label.blur();
+  await page.getByLabel('Service notes').fill('Handle backpressure');
+  await api.click();
+  await data.click({ modifiers: ['Shift'] });
+  await text('2 services selected');
+  await page.keyboard.press('Control+c');
+  await text('Copied 2 services. Paste in any plan with Ctrl+V.');
+  await click('New architecture');
+  await text('New architecture created and saved locally.');
+  assert.equal(await cards.count(), 0);
+  await page.keyboard.press('Control+v');
+  await text('2 services selected');
+  assert.equal(await cards.count(), 2);
+  await file();
+  const copied = JSON.parse((await download('Export JSON')).toString());
+  assert.equal(copied.nodes[0].note, 'Handle backpressure');
+  assert.equal(copied.edges.length, 1);
+  assert.equal(copied.edges[0].label, 'Stores events');
+  assert.equal(copied.edges[0].source, copied.nodes[0].id);
+  assert.equal(copied.edges[0].target, copied.nodes[1].id);
+  await click('Undo');
+  assert.equal(await cards.count(), 0);
+  await click('Redo');
+  assert.equal(await cards.count(), 2);
+  await click('Topology');
+  await click('Planner');
+  await file();
+  await click('Paste 2 services');
+  assert.equal(await cards.count(), 4);
+  await click('Undo');
+  await click('Fit architecture to view');
+  await click('Connect');
+  await data.dragTo(api);
+  await page.keyboard.press('Escape');
+  await file();
+  const withReturn = JSON.parse((await download('Export JSON')).toString());
+  assert.equal(withReturn.edges.length, 2, 'Drag to connect adds a reverse link');
+  await page.reload();
+  await click('Planner');
+  await file();
+  assert.equal(await button('Paste 2 services').count(), 0, 'The clipboard is ephemeral');
+  await page.close();
+  console.log('PASS click and drag connections, cross-plan paste, internal links, undo and clipboard lifetime');
+}
+
+async function terraform() {
+  const page = await openPage(1280, 800);
+  const { click, text, download, fits } = controls(page);
+  const cards = page.locator('[data-planning-node]');
+  const provider = { mode: 'managed', provider_name: 'registry.terraform.io/hashicorp/aws' };
+  const proposed = [
+    { ...provider, address: 'aws_vpc.main', type: 'aws_vpc', name: 'main', values: { id: 'demo-id' } },
+    { ...provider, address: 'aws_subnet.public', type: 'aws_subnet', name: 'public',
+      values: { vpc_id: 'demo-id', tags: { Example: 'private-value' } } }
+  ];
+  const plan = {
+    format_version: '1.2', terraform_version: '1.9.5', planned_values: { root_module: { resources: proposed } },
+    resource_changes: proposed.map(({ address }, i) => ({ ...provider, address,
+      change: { actions: i ? ['create'] : ['update'], after: { password: 'private-value' } } }))
+  };
+  await click('Planner');
+  const input = page.locator('input[accept*="awsome.json"]');
+  const upload = () => input.setInputFiles({ name: 'sample.tfplan.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(plan)) });
+  await upload();
+  await text('Review Terraform plan');
+  await fits();
+  await page.getByLabel('Filter by resource address').fill('subnet');
+  await text('1 of 2 changes match.');
+  const summary = (await download('Export change summary')).toString();
+  assert.doesNotMatch(summary, /private-value|demo-id/);
+  assert.deepEqual(JSON.parse(summary).changes.update, ['aws_vpc.main']);
+  await click('Cancel');
+  assert.equal(await cards.count(), 0);
+  await upload();
+  await click('Import architecture');
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 2);
+  assert.equal(await page.getByLabel('Architecture name', { exact: true }).inputValue(), 'Terraform · sample');
+  await page.locator('summary').filter({ hasText: /^File/ }).click();
+  const saved = (await download('Export JSON')).toString();
+  assert.equal(JSON.parse(saved).edges.length, 1);
+  assert.doesNotMatch(saved, /private-value|demo-id/);
+  assert.ok(await page.evaluate(() => !JSON.stringify(localStorage).includes('private-value')));
+  await page.close();
+  console.log('PASS Terraform review, filtered change report, cancel and import without raw plan values');
+}
+
 async function savedFilters() {
   const page = await openPage(1180, 740);
   const { click, text, fits } = controls(page);
@@ -359,6 +463,8 @@ try {
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
   await planning();
+  await transfer();
+  await terraform();
   await savedFilters();
   await history();
   await desktop();
