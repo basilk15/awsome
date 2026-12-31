@@ -39,6 +39,8 @@ jobs:
         run: |
           sudo apt-get install -y ./release/*.deb
           xvfb-run -a bash .github/scripts/smoke-desktop.sh /usr/bin/awsome
+      - name: Verify packaged planner and scan history offline
+        run: xvfb-run -a npm run test:desktop -- /opt/awsome/awsome
       - uses: actions/upload-artifact@v4
         with:
           name: awsome-deb

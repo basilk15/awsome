@@ -1,7 +1,7 @@
 {
   "name": "awsome",
   "version": "0.2.0",
-  "description": "Electron desktop app to visualize AWS network topology",
+  "description": "Map AWS networks, compare scans, and plan architectures locally",
   "author": "Basil",
   "desktopName": "com.basil.awsome.desktop",
   "license": "MIT",
@@ -12,6 +12,7 @@
     "dev:web": "vite",
     "test": "node --test",
     "test:ui": "node scripts/check-ui.mjs",
+    "test:desktop": "node scripts/check-desktop.mjs",
     "build:web": "vite build",
     "preview:web": "vite preview",
     "build:native:dev": "node electron/buildNative.cjs",
