@@ -35,7 +35,7 @@ export function resourceInventoryRows(nodes, context, services) {
   });
 }
 
-function csvCell(value) {
+export function csvCell(value) {
   let text = String(value ?? '');
   if (/^\s*[=+@-]|^[\t\r\n]/u.test(text)) text = "'" + text;
   return '"' + text.replaceAll('"', '""') + '"';

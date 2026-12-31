@@ -31,13 +31,17 @@ function mockDesktop() {
     edges: []
   };
   const saved = { id: 'saved-id', profile: 'demo', capturedAt: 1700000000000, region: 'us-east-1', nodes: 54, edges: 0 };
+  const earlier = { ...saved, id: 'earlier', capturedAt: 1699700000000, nodes: 45, warnings: 1 };
+  const other = { ...saved, id: 'other', profile: 'archive', region: 'eu-west-1', capturedAt: 1699000000000 };
   window.awsomeDesktop = { invoke: async (command, args) => {
     window.invocations.push(command);
     switch (command) {
       case 'list_profiles': return ['demo'];
       case 'list_regions': return ['us-east-1'];
-      case 'list_snapshots': return [saved];
-      case 'load_snapshot': return { ...saved, graph };
+      case 'list_snapshots': return [saved, earlier, other];
+      case 'load_snapshot': return args.id === 'earlier'
+        ? { ...earlier, graph: { ...graph, nodes: graph.nodes.slice(0, 45), warnings: ['Example warning'] } }
+        : { ...saved, graph };
       case 'fetch_topology':
         if (args.profile === 'fail') throw new Error('Example scan failure');
         return graph;
@@ -273,6 +277,31 @@ async function savedFilters() {
   console.log('PASS saved views, multi-region filters, preview, quick actions and deletion');
 }
 
+async function history() {
+  const page = await openPage(1280, 800, true);
+  const { click, text, download } = controls(page);
+  await click('Scan history');
+  const dialog = page.getByRole('dialog', { name: 'Scan history' });
+  await text('Last 2 scans');
+  assert.equal(await dialog.locator('tbody tr').count(), 2);
+  await dialog.getByLabel('Profile and regions').selectOption('1');
+  await text('1 saved scan');
+  await dialog.getByLabel('Profile and regions').selectOption('0');
+  await dialog.getByRole('button', { name: 'Connections', exact: true }).click();
+  const csv = (await download('History CSV')).toString();
+  assert.equal(csv.trim().split('\r\n').length, 3);
+  assert.ok(!csv.includes('archive'));
+  await click('Open scan');
+  await text('Saved scan');
+  await click('Scan history');
+  await dialog.getByRole('button', { name: 'Compare with canvas' }).click();
+  await text('Changes between scans');
+  assert.equal(await page.evaluate(() => window.invocations.includes('list_regions')), false);
+  assert.equal(await page.evaluate(() => window.invocations.includes('fetch_topology')), false);
+  await page.close();
+  console.log('PASS offline scan history, source separation, history CSV, open and compare');
+}
+
 async function desktop() {
   const page = await openPage(1100, 720, true);
   const { click, text, fits } = controls(page);
@@ -306,6 +335,7 @@ try {
   await topology();
   await planning();
   await savedFilters();
+  await history();
   await desktop();
   assert.deepEqual(errors, []);
 } finally {

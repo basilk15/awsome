@@ -17,6 +17,7 @@ import ResourceInventory from './ResourceInventory.jsx';
 import { connectionCounts, inventoryResourceId, relationshipCsv, resourceInventoryCsv, resourceInventoryRows, visitResource } from './resourceInventory.mjs';
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildSnapshotComparison, formatSavedScanTime, savedScanComparisonIssue, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
+import ScanHistory from './ScanHistory.jsx';
 import SnapshotComparison from './SnapshotComparison.jsx';
 import { graphRegions, liveNodeRegion, normaliseScanRegions, sameScanSource } from './liveRegions.mjs';
 import styles from '../styles/Home.module.css';
@@ -177,6 +178,7 @@ export default function App() {
   const [scanProgress, setScanProgress] = useState(null);
   const [savedScanPicker, setSavedScanPicker] = useState({ snapshots: [], query: '', selectedId: '' });
   const { snapshots, query: savedScanQuery } = savedScanPicker;
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [currentSnapshotId, setCurrentSnapshotId] = useState('');
   const [comparison, setComparison] = useState(null);
   const [status, setStatus] = useState('');
@@ -962,12 +964,12 @@ export default function App() {
     }
   }, []);
 
-  const openSavedSnapshot = useCallback(async () => {
-    if (!selectedSavedScan || selectedSavedScan.id === currentSnapshotId) return;
+  const openSavedSnapshot = useCallback(async (candidate = selectedSavedScan) => {
+    if (!candidate || candidate.id === currentSnapshotId) return;
     setError('');
     setStatus('Opening saved scan…');
     try {
-      const saved = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSavedScan.id });
+      const saved = await window.awsomeDesktop.invoke('load_snapshot', { id: candidate.id });
       const regions = graphRegions(saved.graph, saved.region);
       const context = { profile: saved.profile, region: regions.join(', '), regions, loadedAt: new Date(Number(saved.capturedAt)).toISOString(), origin: 'saved' };
       const { nodes, edges } = showTopology(saved.graph, context, saved.id);
@@ -979,11 +981,11 @@ export default function App() {
     }
   }, [currentSnapshotId, selectedSavedScan, showTopology]);
 
-  const compareSavedSnapshot = async () => {
-    if (!selectedSavedScan || comparisonIssue) return;
+  const compareSavedSnapshot = async (candidate = selectedSavedScan) => {
+    if (!candidate || savedScanComparisonIssue(candidate, displayedScan)) return;
     setError('');
     try {
-      const selected = await window.awsomeDesktop.invoke('load_snapshot', { id: selectedSavedScan.id });
+      const selected = await window.awsomeDesktop.invoke('load_snapshot', { id: candidate.id });
       const issue = savedScanComparisonIssue(selected, displayedScan);
       if (issue) throw new Error(issue);
       setLiveView(view => view === 'analysis' ? 'canvas' : view);
@@ -1310,6 +1312,7 @@ export default function App() {
     { title: 'Simulate removal', icon: 'layers', run: () => analyze('removal') },
     { title: 'Review plan coverage', icon: 'chart', run: () => analyze('plan') },
     { title: 'Open architecture planner', icon: 'grid', run: () => switchMode('planning') },
+    ...(hasDesktop && !sourceBusy && snapshots.length ? [{ title: 'Scan history', icon: 'history', run: () => setHistoryOpen(true) }] : []),
     ...(hasDesktop && !sourceBusy ? [{ title: 'AWS profiles and saved scans', icon: 'cloud', run: () => {
       goToView('canvas');
       setSourcesOpen(true);
@@ -1338,6 +1341,18 @@ export default function App() {
 
   return <main className={styles.appShell} data-theme={theme}>
     <section className={styles.mainView}>
+      {historyOpen && snapshots.length > 0 && <ScanHistory snapshots={snapshots} displayed={displayedScan}
+        onClose={() => setHistoryOpen(false)}
+        onOpen={candidate => {
+          setHistoryOpen(false);
+          goToView('canvas');
+          runSnapshotAction('open', () => openSavedSnapshot(candidate));
+        }}
+        onCompare={candidate => {
+          setHistoryOpen(false);
+          goToView('canvas');
+          runSnapshotAction('compare', () => compareSavedSnapshot(candidate));
+        }}/>}
       {filtersOpen && topologyGraph && <FilterDialog
         initial={{ query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions }}
         graph={topologyGraph} regions={topologyRegions} services={SERVICE_MAP} counts={counts} resourceCounts={resourceCounts}
@@ -1385,6 +1400,10 @@ export default function App() {
           </>}
         </div>
         <div className={styles.actionsGroup}>
+          {hasDesktop && snapshots.length > 0 && <button className={styles.secondaryBtn} type="button" aria-haspopup="dialog"
+            aria-label="Scan history" title="Scan history" disabled={sourceBusy} onClick={() => setHistoryOpen(true)}>
+            <Icon name="history"/>History
+          </button>}
           {hasDesktop && topologyGraph && <button className={styles.secondaryBtn} type="button"
             onClick={() => setSourcesOpen(open => !open)} aria-expanded={sourcesOpen} disabled={sourceBusy}>
             <Icon name="cloud" />Scan sources <Icon name="chevronDown" size={14} />

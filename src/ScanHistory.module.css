@@ -1,0 +1,73 @@
+.dialog {
+  width: min(704px, calc(100vw - 36px));
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 24px 80px #11173540;
+  font-size: 13px;
+  max-height: none;
+  max-width: none;
+  font-variant-numeric: tabular-nums;
+}
+.dialog::backdrop { background: #10152a75; backdrop-filter: blur(3px); }
+.body { display: flex; flex-direction: column; max-height: calc(100dvh - 44px); }
+.body header, .body footer, .scope, .body h2, .chartHeading, .axis, .chartHeading > div, .notice, .table label {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.body header { padding: 20px 24px 14px; }
+.body h2 { margin: 0; font: 710 21px/1.25 var(--font-display); letter-spacing: -.035em; }
+.body h2 svg { color: var(--accent); }
+.scope { align-items: flex-end; padding: 0 24px 18px; }
+.scope label { display: grid; gap: 6px; flex: 1; min-width: 0; font-size: 12px; color: var(--muted); font-weight: 550; }
+.scope select { min-width: 0; border: 1px solid var(--control-line); border-radius: 8px; background: var(--panel); height: 36px; color: var(--ink); padding: 0 8px; font-size: 13px; }
+.content { overflow: auto; padding: 0 24px 20px; }
+.trend { padding: 12px 15px; border-radius: 12px; background: var(--surface-subtle); border: 1px solid var(--line); }
+.chartHeading > div { gap: 4px; }
+.chartHeading button {
+  border: 1px solid transparent; padding: 6px 9px; border-radius: 6px; color: var(--muted); background: transparent;
+  font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.chartHeading button[aria-pressed=true] { color: var(--accent); background: var(--panel); border-color: var(--line); }
+.chartHeading small, .axis, .body footer small { color: var(--muted); font-size: 12px; }
+.axis { margin-top: 6px; font-size: 11px; }
+.bars {
+  display: flex; height: 128px; margin-top: 9px; border-bottom: 1px solid var(--control-line);
+  background-image: linear-gradient(transparent calc(100% - 1px), var(--line) 1px); background-size: 100% 25%;
+}
+.bars button {
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-end; flex: 1; gap: 4px;
+  border: 0; border-radius: 6px 6px 0 0; padding: 0 2px; min-width: 0; color: var(--muted); background: none;
+  font-size: 11px; font-weight: 550; cursor: pointer;
+}
+.bars button:hover { background: var(--accent-soft); }
+.bars i { width: min(80%, 50px); border-radius: 5px 5px 0 0; background: color-mix(in srgb, var(--accent) 45%, var(--panel)); }
+.bars [aria-pressed=true] i { background: var(--accent); }
+.bars [aria-pressed=true] span { color: var(--accent); font-weight: 700; }
+.bars [data-partial=true] i, .notice i {
+  background-image: repeating-linear-gradient(-45deg, transparent, transparent 4px, #ffffff77 4px, #ffffff77 7px);
+}
+.bars span { max-width: 100%; text-overflow: ellipsis; overflow: hidden; }
+.notice { justify-content: flex-start; font-size: 12px; line-height: 1.5; color: var(--muted); margin: 12px 0 0; }
+.notice i { display: block; width: 14px; height: 14px; background-color: var(--accent); flex: none; border-radius: 3px; }
+.table { overflow: auto; max-height: min(230px, 27dvh); margin-top: 14px; }
+.table table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 492px; white-space: nowrap; }
+.table :is(th, td) { text-align: right; padding: 10px 9px; border-bottom: 1px solid var(--line); font-weight: 480; }
+.table thead th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; font-size: 12px; }
+.table th:first-child { text-align: left; }
+.table label { justify-content: flex-start; cursor: pointer; gap: 8px; }
+.table input { margin: 0; accent-color: var(--accent); }
+.table tr[data-current=true] { background: var(--accent-soft); }
+.table small, .warning { color: var(--accent); font-size: 11px; font-weight: 650; }
+.warning { color: var(--danger-ink); }
+.body footer { padding: 18px 24px; border-top: 1px solid var(--line); }
+.body footer div { flex: 1; }
+.body footer strong { font-weight: 600; }
+.body footer small { display: block; margin-top: 4px; line-height: 1.4; }
+@media (max-width: 640px) {
+  .body :is(header, footer, .content, .scope) { padding-inline: 12px; }
+  .body footer { flex-wrap: wrap; }
+  .body footer div { flex-basis: 100%; }
+  .chartHeading small, .bars span { display: none; }
+}
