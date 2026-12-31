@@ -224,6 +224,44 @@ async function layoutHistory() {
   console.log('PASS topology drag, layout history, theme switching and per-graph reset');
 }
 
+async function plannerResize() {
+  const page = await openPage(1440, 900);
+  const { click, button } = controls(page);
+  await click('Plan from full scan');
+  const cards = page.locator('[data-planning-node]');
+  await cards.first().waitFor();
+  assert.equal(await cards.count(), 11);
+  const waitForFit = () => page.waitForFunction(() => {
+    const nodes = Array.from(document.querySelectorAll('[data-planning-node]'));
+    const viewport = nodes[0].parentElement.parentElement.getBoundingClientRect();
+    return nodes.every(node => {
+      const rect = node.getBoundingClientRect();
+      return rect.left >= viewport.left && rect.top >= viewport.top
+        && rect.right <= viewport.right && rect.bottom <= viewport.bottom;
+    });
+  });
+  const zoom = button('Zoom in').locator('..').locator('span');
+  await waitForFit();
+  const initialZoom = await zoom.textContent();
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await waitForFit();
+  assert.notEqual(await zoom.textContent(), initialZoom);
+  await click('Toggle service library');
+  await click('Toggle architecture details');
+  await click('Fit architecture to view');
+  await waitForFit();
+  await click('Toggle service library');
+  await click('Toggle architecture details');
+  await waitForFit();
+  await click('Zoom in');
+  const manualZoom = await zoom.textContent();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await zoom.textContent(), manualZoom);
+  await page.close();
+  console.log('PASS fitted plans adapt to window and panel resizing while manual zoom stays fixed');
+}
+
 async function planning() {
   const page = await openPage(1440, 900);
   const { click, button, text, download, fits } = controls(page);
@@ -582,6 +620,7 @@ try {
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
   await layoutHistory();
+  await plannerResize();
   await planning();
   await shortcuts();
   await transfer();

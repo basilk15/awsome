@@ -574,6 +574,25 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     if (viewport) applyPlanningViewport(viewport);
   }, [nodes, pendingFit, applyPlanningViewport]);
 
+  // Only follow a resize if the old viewport was still fitted. A manual
+  // zoom, pan or change to the diagram bounds must keep the user's view.
+  useLayoutEffect(() => {
+    if (!nodes.length) return;
+    const canvas = canvasRef.current;
+    let size = canvas.getBoundingClientRect();
+    const observer = new ResizeObserver(() => {
+      const next = canvas.getBoundingClientRect();
+      if (!next.width || !next.height || (next.width === size.width && next.height === size.height)) return;
+      const previousFit = fitPlanningNodes(nodes, size);
+      size = next;
+      const pan = canvasPanRef.current;
+      if (previousFit?.zoom !== canvasZoomRef.current || previousFit.pan.x !== pan.x || previousFit.pan.y !== pan.y) return;
+      applyPlanningViewport(fitPlanningNodes(nodes, next));
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [nodes, applyPlanningViewport]);
+
   function arrangePlan(layout) {
     const placed = arrangeGraph(nodes, edges, layout, PLANNING_CANVAS_SIZE);
     if (!placed) {

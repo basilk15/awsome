@@ -84,6 +84,8 @@ Under **Scan sources → Saved scans**, search by profile, region, or local capt
 
 Start from a blank canvas, choose one of nine templates, or select **Plan from full scan**, **Plan from filtered results**, or **Plan from file**. Choose whether to create a new architecture, add to the current one, or replace its canvas. Adding skips matching source identities. Filtered imports include supported resources across all matching inventory pages.
 
+Press **0** to fit the architecture. It stays in view as you resize the window or toggle the side panels. Pan or zoom to keep a custom view.
+
 1. Search the 64-service library and star favorites. Click or drag a service onto the canvas. Adjust its name, size, and notes in the editor.
 2. Press **C** for Connect. Click a source and destination, drag between them, or press Enter on each focused service. Click a connection to edit its label in service details. Press Enter to save or Esc to revert. You can reverse a manual link when there is no return link. Press **V** to return to Select.
 3. Shift-click or Shift-drag to select a group. Drag it, align it in a row or column, or nudge with arrow keys. Hold Shift to move 20 pixels. **Ctrl+A** selects all services.
