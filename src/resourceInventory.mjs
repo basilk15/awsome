@@ -48,3 +48,26 @@ export function resourceInventoryCsv(resources) {
   }
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
+
+export function relationshipCsv(resources, edges, describe) {
+  const byId = new Map(resources.map(row => [row.graphId, row]));
+  const rows = [['From', 'From ID', 'From region', 'Relationship', 'To', 'To ID', 'To region', 'Profile', 'From graph ID', 'To graph ID']];
+  for (const edge of edges) {
+    const source = byId.get(edge.data.source);
+    const target = byId.get(edge.data.target);
+    if (!source || !target) continue;
+    rows.push([source.name, source.id, source.region, describe(edge), target.name, target.id,
+      target.region, source.profile, source.graphId, target.graphId]);
+  }
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+export function connectionCounts(graph) {
+  const counts = new Map(graph.nodes.map(({ data }) => [data.id, 0]));
+  for (const { data: { source, target } } of graph.edges) {
+    if (!counts.has(source) || !counts.has(target)) continue;
+    counts.set(source, counts.get(source) + 1);
+    if (target !== source) counts.set(target, counts.get(target) + 1);
+  }
+  return counts;
+}

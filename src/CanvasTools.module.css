@@ -1,0 +1,50 @@
+.tools {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: 0 3px 10px #142c4112;
+}
+.button {
+  height: 32px;
+  min-width: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.button:hover, .button[aria-expanded=true], .button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
+.map {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: 180px;
+  height: 112px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--pop-shadow);
+  cursor: crosshair;
+  touch-action: none;
+}
+.map:focus-visible { outline: 2px solid var(--accent); }
+@container (max-width: 460px) {
+  .tools { right: 8px; bottom: 8px; }
+  .button span, .button span + svg { display: none; }
+  .button { min-width: 28px; padding: 0 5px; }
+}

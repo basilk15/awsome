@@ -115,17 +115,22 @@ function snapshotFields(item) {
   return fields;
 }
 
-export function snapshotChangeFields(before, after) {
+export function compareFields(before, after) {
   const oldFields = snapshotFields(before);
   const newFields = snapshotFields(after);
   const keys = [...new Set([...oldFields.keys(), ...newFields.keys()])].sort((a, b) =>
     Number(a.startsWith('details.')) - Number(b.startsWith('details.')) || a.localeCompare(b));
-  return keys.flatMap((key) => {
+  return keys.map((key) => {
     const oldField = oldFields.get(key);
     const newField = newFields.get(key);
-    if (JSON.stringify(stableValue(oldField?.value)) === JSON.stringify(stableValue(newField?.value))) return [];
-    return [{ key, label: (newField || oldField).label, before: oldField?.value, after: newField?.value }];
+    const different = JSON.stringify(stableValue(oldField?.value)) !== JSON.stringify(stableValue(newField?.value));
+    return { key, label: (newField || oldField).label, before: oldField?.value, after: newField?.value, different };
   });
+}
+
+export function snapshotChangeFields(before, after) {
+  return compareFields(before, after).filter(field => field.different)
+    .map(({ key, label, before, after }) => ({ key, label, before, after }));
 }
 
 function regionOf(data, graph) {

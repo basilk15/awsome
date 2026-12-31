@@ -17,21 +17,36 @@ const glyphs = {
 };
 
 const subtitles = {
-  alb: 'Application LB', nlb: 'Network LB', listener: 'Listener', target_group: 'Target Group',
+  vpc: 'Amazon VPC', ec2: 'EC2 instance', rds: 'RDS instance', sg: 'Security group', alb: 'Application LB', nlb: 'Network LB', listener: 'Listener', target_group: 'Target Group',
   target_ec2: 'EC2 Target', target_ip: 'IP Target', target_lambda: 'Lambda Target', target_alb: 'ALB Target',
   transit_gateway_attachment: 'Transit Attachment', transit_gateway_route_table: 'Transit Route Table',
   egress_only_igw: 'Egress-only IGW', vpc_peering: 'VPC Peering'
 };
 
-export function topologyCard(type, { heading, fallbackColor: color }, dark) {
+function symbol(type, color) {
   const glyph = type === 'nlb' ? glyphs.alb : glyphs[type] || target;
-  const stroke = dark ? 'color-mix(in srgb, ' + color + ' 65%, white)' : color;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="224" height="76" viewBox="0 0 224 76">
-    <rect x="14" y="16" width="44" height="44" rx="11" fill="${color}" fill-opacity="${dark ? '.22' : '.11'}"/>
-    <g transform="translate(24 26)" fill="none" stroke="${stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+  return `<defs>
+      <linearGradient id="tile" x1="0" x2=".8" y1="0" y2="1">
+        <stop stop-color="color-mix(in srgb, ${color} 74%, white)"/>
+        <stop offset=".58" stop-color="${color}"/>
+        <stop offset="1" stop-color="color-mix(in srgb, ${color} 86%, #192047)"/>
+      </linearGradient>
+    </defs>
+    <rect width="44" height="44" rx="12" fill="url(#tile)"/>
+    <g transform="translate(10 10)" fill="none" stroke="white" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
       ${glyph}
-    </g>
-    <text x="71" y="55" font-family="Arial, sans-serif" font-size="14" fill="${dark ? '#b3c6d3' : '#59687d'}">${subtitles[type] || heading}</text>
+    </g>`;
+}
+
+export function serviceSymbol(type, color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44">${symbol(type, color)}</svg>`;
+  return 'data:image/svg+xml;base64,' + btoa(svg);
+}
+
+export function topologyCard(type, { heading, fallbackColor: color }, dark) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="672" height="228" viewBox="0 0 224 76">
+    <g transform="translate(14 16)">${symbol(type, color)}</g>
+    <text x="71" y="55" font-family="Arial, sans-serif" font-size="14" fill="${dark ? '#b8bed6' : '#626c83'}">${subtitles[type] || heading}</text>
   </svg>`;
   return 'data:image/svg+xml;base64,' + btoa(svg);
 }

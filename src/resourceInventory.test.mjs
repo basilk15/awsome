@@ -26,3 +26,14 @@ test('exports the AWS target ID for an IPv6 load balancer registration', () => {
   const localId = `target_ip-arn:aws:elasticloadbalancing:us-east-1:123:targetgroup/web/one-${label}-443-0`;
   assert.equal(inventoryResourceId({ label }, localId, 'target_ip'), label);
 });
+
+test('relationship export keeps regional IDs, quotes unsafe names and skips missing endpoints', () => {
+  const nodes = ['eu-west-1', 'us-east-1'].map(region => ({ data: { id: region + '::ec2-i-1', label: '=Name' } }));
+  const edges = [nodes[1].data.id, 'missing'].map(target => ({ data: { source: nodes[0].data.id, target } }));
+  const rows = inventory.resourceInventoryRows(nodes, { profile: 'work' }, {});
+  const csv = inventory.relationshipCsv(rows, edges, () => 'routes to "primary"');
+  assert.equal(csv.split('\r\n').length, 3);
+  assert.match(csv, /"'=Name","i-1","eu-west-1","routes to ""primary"""/);
+  assert.match(csv, /"eu-west-1::ec2-i-1","us-east-1::ec2-i-1"/);
+  assert.deepEqual([...inventory.connectionCounts({ nodes, edges }).values()], [1, 1]);
+});

@@ -1,0 +1,45 @@
+.root { display: inline-flex; position: relative; min-width: 0; }
+.content {
+  position: absolute;
+  inset: calc(100% + 8px) auto auto 0;
+  z-index: 35;
+  width: max-content;
+  min-width: 184px;
+  max-width: min(360px, calc(100vw - 32px));
+  max-height: min(60vh, 440px);
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px;
+  color: var(--ink);
+  box-shadow: var(--pop-shadow);
+  font-size: 13px;
+  text-align: left;
+}
+.content[data-align=right] { left: auto; right: 0; }
+.content[data-above=true] { top: auto; bottom: calc(100% + 8px); }
+.content > button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 9px 10px;
+  color: var(--ink);
+  text-align: left;
+  font-weight: 550;
+  cursor: pointer;
+}
+.content > button:hover, .content > button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); }
+.content > button:disabled { opacity: .5; cursor: default; }
+.content > button > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.content > button > svg { flex: none; }
+.content > button small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; margin-top: 3px; }
+.content > strong { display: block; font-size: 12px; font-weight: 600; padding: 6px 10px; color: var(--muted); }
+.content hr { border: 0; border-top: 1px solid var(--line); margin: 5px 0; }

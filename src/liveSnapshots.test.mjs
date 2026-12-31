@@ -224,3 +224,13 @@ test('VPC and Transit Gateway route order changes are ignored and a changed dest
   assert.equal(snapshotChangeCount(diff), 1);
   assert.equal(diff.edges.changed[0]?.after.target, 'us-east-1::nat-nat-02');
 });
+
+test('resource comparison preserves equal properties and distinguishes missing from false', async () => {
+  const { compareFields } = await import('./liveSnapshots.mjs');
+  const fields = compareFields({ details: { Flag: false, Labels: { name: 'demo', app: 1 } } },
+    { details: { Labels: { app: 1, name: 'demo' } } });
+  assert.equal(fields.length, 2);
+  assert.deepEqual(fields.filter(f => f.different).map(f => f.key), ['details.Flag']);
+  assert.equal(fields[0].before, false);
+  assert.equal(fields[0].after, undefined);
+});

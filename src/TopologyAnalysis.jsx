@@ -1,3 +1,6 @@
+import ResourceComparison from './ResourceComparison.jsx';
+import ConnectionGroups from './ConnectionGroups.jsx';
+import Icon from './Icon.jsx';
 import { useMemo, useState } from 'react';
 import CapturedResourceProperties from './CapturedResourceProperties.jsx';
 import { resourceInventoryRows } from './resourceInventory.mjs';
@@ -8,9 +11,11 @@ import { formatTopologyTrace, traceStepCaption } from './topologyTrace.mjs';
 import styles from '../styles/Home.module.css';
 
 const views = [
-  ['path', 'Trace a path'],
-  ['removal', 'Simulate removal'],
-  ['plan', 'Review plan coverage']
+  ['path', 'Trace a path', 'route'],
+  ['compare', 'Compare resources', 'compare'],
+  ['groups', 'Connection groups', 'network'],
+  ['removal', 'Simulate removal', 'layers'],
+  ['plan', 'Review plan coverage', 'chart']
 ];
 
 function downloadText(report, filename) {
@@ -99,7 +104,7 @@ function CoverageResults({ coverage, filter, setFilter, resourceType }) {
   const matchCount = results.reduce((count, group) => count + group.matches.length, 0);
   return <>
     <label className={`${styles.analysisField} ${styles.analysisFilter}`}>Search coverage results
-      <input type="search" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
+      <input type="search" placeholder="Name, type, region or ID" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
     </label>
     <div role="status">{query && (matchCount ? <span className={styles.analysisSearchStatus}>
       {matchCount} matching coverage result{matchCount === 1 ? '' : 's'}.
@@ -112,11 +117,9 @@ function CoverageResults({ coverage, filter, setFilter, resourceType }) {
   </>;
 }
 
-export default function TopologyAnalysis({ graph, context, regions, services, planningServices, plan, initialId, onPlan, planDisabled, edgeLabel }) {
-  const [view, setView] = useState('path');
-  const [start, setStart] = useState(initialId || '');
-  const [end, setEnd] = useState('');
-  const [directed, setDirected] = useState(false);
+export default function TopologyAnalysis({ graph, context, regions, services, planningServices, plan, selection, setSelection, onShow, onInspect, onPlan, planDisabled, edgeLabel }) {
+  const { view = 'path', start = '', end = '', directed = false } = selection || {};
+  const update = patch => setSelection(current => ({ ...current, ...patch }));
   const [filter, setFilter] = useState('');
   const [coverageFilter, setCoverageFilter] = useState('');
   const rows = useMemo(() => resourceInventoryRows(graph.nodes, context, services)
@@ -128,7 +131,7 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   const matchingRows = useMemo(() => query ? rows.filter(({ name, id, type, region, targetAvailabilityZone }) =>
     [name, id, type, region, targetAvailabilityZone].some(value => String(value ?? '').toLowerCase().includes(query))) : rows, [rows, query]);
   const index = useMemo(() => indexTopology(graph), [graph]);
-  const ready = start && end && start !== end;
+  const ready = byId.has(start) && byId.has(end) && start !== end;
   const path = useMemo(() => ready && view === 'path' ? tracePath(index, start, end, directed) : null,
     [index, start, end, directed, ready, view]);
   const removal = useMemo(() => ready && view === 'removal' ? simulateRemoval(index, start, end) : null,
@@ -160,24 +163,33 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
     downloadText(report, 'awsome-plan-coverage.txt');
   }
   return <section className={styles.analysis} aria-label="Topology analysis">
-    <header><h2>Topology analysis</h2></header>
-    <nav aria-label="Analysis tools">{views.map(([key, title]) => <button key={key} type="button"
-      aria-pressed={view === key} onClick={() => setView(key)}>{title}</button>)}</nav>
-    {view !== 'plan' ? <>
-      <p>{view === 'path' ? 'Find the shortest chain of recorded relationships between two resources.' :
+    <nav aria-label="Analysis tools">
+      <h2>Analysis tools</h2>
+      {views.map(([key, title, icon]) => <button key={key} type="button"
+        aria-pressed={view === key} onClick={() => update({ view: key })}><Icon name={icon} size={18}/>{title}</button>)}
+    </nav>
+    <div className={styles.analysisBody} key={view}>
+      <header><h2>{views.find(item => item[0] === view)[1]}</h2></header>
+      {view === 'groups' ? <ConnectionGroups index={index} byId={byId} onShow={onShow}/> : view !== 'plan' ? <>
+      <p>{view === 'path' ? 'Find the shortest chain of recorded relationships in the full scan. This does not test network reachability.' :
+        view === 'compare' ? 'Compare two resources from the same scan, including properties that appear on only one of them.' :
         'Follows recorded relationships in either direction. Traffic, reachability, and outages are outside the simulation’s scope.'}</p>
       <label className={`${styles.analysisField} ${styles.analysisFilter}`}>Filter resources
-        <input type="search" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
+        <input type="search" placeholder="Name, type, region or ID" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
       </label>
       <div role="status">{query && !matchingRows.length && <p>No resources match the filter.</p>}</div>
       <div className={styles.analysisPickers}>
-        <ResourcePicker label={view === 'path' ? 'Starting resource' : 'Anchor resource'} rows={matchingRows}
-          value={start} selectedRow={byId.get(start)} captions={pickerCaptions} onChange={setStart}/>
-        <ResourcePicker label={view === 'path' ? 'Destination' : 'Resource to remove'} rows={matchingRows}
-          value={end} selectedRow={byId.get(end)} captions={pickerCaptions} onChange={setEnd}/>
+        <ResourcePicker label={view === 'path' ? 'Starting resource' : view === 'compare' ? 'First resource' : 'Anchor resource'} rows={matchingRows}
+          value={start} selectedRow={byId.get(start)} captions={pickerCaptions} onChange={start => update({ start })}/>
+        <button type="button" className={styles.secondaryBtn} title="Swap resources" aria-label="Swap resources"
+          disabled={!start && !end} onClick={() => update({ start: end, end: start })}><Icon name="compare"/></button>
+        <ResourcePicker label={view === 'path' ? 'Destination' : view === 'compare' ? 'Second resource' : 'Resource to remove'} rows={matchingRows}
+          value={end} selectedRow={byId.get(end)} captions={pickerCaptions} onChange={end => update({ end })}/>
       </div>
-      {view === 'path' && <label><input type="checkbox" checked={directed} onChange={event => setDirected(event.target.checked)}/> Follow edge direction only</label>}
+      {view === 'path' && <label><input type="checkbox" checked={directed} onChange={event => update({ directed: event.target.checked })}/> Follow edge direction only</label>}
       {start && start === end && <p role="status">Choose two different resources.</p>}
+      {ready && view === 'compare' && <ResourceComparison left={byId.get(start)} right={byId.get(end)}
+        nodeById={nodeById} index={index} context={context} onShow={onShow} onInspect={onInspect}/>}
       {ready && view === 'path' && (path ? <>
         <h3>{path.length} relationship{path.length === 1 ? '' : 's'} on this path</h3>
         <ol className={styles.pathSteps}>
@@ -186,6 +198,9 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
             details={nodeById.get(step.id).details} caption={traceStepCaption(step, edgeLabel)}/></li>)}
         </ol>
         <div className={styles.actionsGroup}>
+          <button type="button" className={styles.primaryBtn} onClick={() => onShow('Traced path', [start, ...path.map(step => step.id)], path.map(step => step.edge))}>
+            <Icon name="route"/>Show path on canvas
+          </button>
           <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={openPath}>Open path in planner</button>
           <button type="button" className={styles.secondaryBtn} onClick={downloadTrace}>Download trace</button>
         </div>
@@ -195,6 +210,8 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
         {removal.detached.length + removal.retained > 0 && <meter aria-label="Share of remaining resources disconnected" min={0}
           max={removal.detached.length + removal.retained} value={removal.detached.length}/>}
         <div className={styles.actionsGroup}>
+          {!!removal.detached.length && <button type="button" className={styles.primaryBtn}
+            onClick={() => onShow('Disconnected by simulation', removal.detached)}><Icon name="network"/>Show disconnected resources</button>}
           <button type="button" className={styles.secondaryBtn} onClick={downloadSimulation}>Download simulation</button>
         </div>
         {removal.detached.length > 0 && <ResultList title="View disconnected resources" showCount={false}
@@ -212,5 +229,6 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
         resourceType={resourceType}/>
       {coverage.unplanned.length > 0 && <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={() => onPlan('full')}>Open full scan in planner</button>}
     </>}
+    </div>
   </section>;
 }

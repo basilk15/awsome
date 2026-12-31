@@ -75,7 +75,7 @@ export function normaliseLiveTopologyTypes(selectedTypes) {
  * selected resource types. The text query covers label, id, type, and both
  * keys and values in details.
  */
-export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selectedRegions, includedIds } = {}) {
+export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selectedRegions, includedIds, services } = {}) {
   const data = dataFor(node);
   const id = text(data.id).trim();
   if (!id || (includedIds && !includedIds.has(id))) return false;
@@ -90,10 +90,10 @@ export function matchesLiveTopologyNode(node, { query = '', selectedTypes, selec
 
   const queryText = normalise(query);
   if (!queryText) return true;
-  const searchable = [data.label, id, data.resourceId, type, region, detailSearchText(data.details)]
+  const searchable = [data.label, id, data.resourceId, type, services?.[type]?.heading, region, detailSearchText(data.details)]
     .map(normalise)
     .join(' ');
-  return searchable.includes(queryText);
+  return queryText.split(/\s+/).every(term => searchable.includes(term));
 }
 
 /**
@@ -108,6 +108,7 @@ export function filterLiveTopologyGraph(graph, filters = {}) {
   const retainedNodeIds = new Set(retainedNodes.map((node) => text(dataFor(node).id).trim()));
   const retainedEdges = edges.filter((edge) => {
     const data = dataFor(edge);
+    if (filters.edgeIds && !filters.edgeIds.has(data.id)) return false;
     const sourceId = text(data.source).trim();
     const targetId = text(data.target).trim();
     return Boolean(sourceId && targetId && retainedNodeIds.has(sourceId) && retainedNodeIds.has(targetId));

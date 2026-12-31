@@ -75,3 +75,17 @@ test('finds the region, type, and explicit resource ID on a namespaced target', 
     selectedTypes: ['target_ip'], selectedRegions: ['us-east-1'], query: '2001:db8::9'
   }), true);
 });
+
+test('search combines words across fields, display names and properties in any order', () => {
+  const services = { ec2: { heading: 'EC2 Instance' } };
+  assert.ok(matchesLiveTopologyNode(graph.nodes[1], { query: 'southeast   WEB instance', services }));
+  assert.equal(matchesLiveTopologyNode(graph.nodes[1], { query: 'instance postgres', services }), false);
+});
+
+test('trace scope restricts parallel edges as well as nodes', () => {
+  const subset = { ...graph, edges: graph.edges.concat({ data: { ...graph.edges[0].data, id: 'other' } }) };
+  const matches = filterLiveTopologyGraph(subset, {
+    includedIds: new Set(['vpc-vpc-123', 'ec2-i-web']), edgeIds: new Set(['other'])
+  });
+  assert.deepEqual(matches.edges.map(edge => edge.data.id), ['other']);
+});

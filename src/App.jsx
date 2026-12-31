@@ -1,9 +1,14 @@
+import CanvasTools, { LayoutMenu } from './CanvasTools.jsx';
+import { arrangeGraph } from './graphLayout.mjs';
+import CommandPalette from './CommandPalette.jsx';
+import Popover from './Popover.jsx';
+import Icon from './Icon.jsx';
 import PlanOverview from './PlanOverview.jsx';
 import TopologyAnalysis from './TopologyAnalysis.jsx';
 import CapturedResourceProperties from './CapturedResourceProperties.jsx';
 import ResourceInventory from './ResourceInventory.jsx';
 import TerraformPlanReview from './planning/TerraformPlanReview.jsx';
-import { inventoryResourceId, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
+import { connectionCounts, inventoryResourceId, relationshipCsv, resourceInventoryCsv, resourceInventoryRows } from './resourceInventory.mjs';
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildSnapshotComparison, formatSavedScanTime, savedScanComparisonIssue, savedScanPickerResults, updateSavedScanList } from './liveSnapshots.mjs';
 import SnapshotComparison from './SnapshotComparison.jsx';
@@ -64,11 +69,11 @@ import transitGatewayAttachmentIcon from 'aws-icons/icons/resource/AWSTransitGat
 import applicationLoadBalancerIcon from 'aws-icons/icons/resource/ElasticLoadBalancingApplicationLoadBalancer.svg';
 import networkLoadBalancerIcon from 'aws-icons/icons/resource/ElasticLoadBalancingNetworkLoadBalancer.svg';
 import TopologyOverview from './TopologyOverview.jsx';
-import { sampleTopology } from './sampleTopology.mjs';
+import { examples, sampleTopology } from './sampleTopology.mjs';
 import { neighborhoodIds } from './topologyAnalysis.mjs';
 import { topologyCard } from './topologyCard.mjs';
 import { topologyPng } from './topologyPng.mjs';
-import logo from '../docs/assets/awsome-logo-transparent.png';
+const logo = import.meta.env.BASE_URL + 'assets/awsome.svg';
 import { canShowLiveEdgeLabel, getKeyboardZoomDirection, getLiveCanvasAutoPanDelta, getLiveEdgeDisplayLabel, getWheelZoomFactor, getZoomedCanvasViewport } from './liveCanvas.mjs';
 import { filterLiveTopologyGraph, getLiveTopologyNodeType } from './liveTopologyFilter.mjs';
 import {
@@ -104,11 +109,11 @@ import {
 } from './planning/liveTopology.mjs';
 
 const SERVICE_MAP = {
-  vpc: { heading: 'VPC', fallbackColor: '#8054dc' },
-  subnet: { heading: 'Subnet', fallbackColor: '#168b82' },
-  ec2: { heading: 'EC2 Instance', fallbackColor: '#e88121' },
-  rds: { heading: 'RDS Instance', fallbackColor: '#397bed' },
-  sg: { heading: 'Security Group', fallbackColor: '#d54f74' },
+  vpc: { heading: 'VPC', fallbackColor: '#8157e8' },
+  subnet: { heading: 'Subnet', fallbackColor: '#0ca891' },
+  ec2: { heading: 'EC2 Instance', fallbackColor: '#f28b25' },
+  rds: { heading: 'RDS Instance', fallbackColor: '#387cf3' },
+  sg: { heading: 'Security Group', fallbackColor: '#e95378' },
   igw: { heading: 'Internet Gateway', fallbackColor: '#2f855a' },
   nat: { heading: 'NAT Gateway', fallbackColor: '#0f9f9a' },
   route_table: { heading: 'Route Table', fallbackColor: '#475569' },
@@ -118,7 +123,7 @@ const SERVICE_MAP = {
   transit_gateway: { heading: 'Transit Gateway', fallbackColor: '#7c3aed' },
   transit_gateway_attachment: { heading: 'Transit Gateway Attachment', fallbackColor: '#a855f7' },
   transit_gateway_route_table: { heading: 'Transit Gateway Route Table', fallbackColor: '#6d28d9' },
-  alb: { heading: 'Application Load Balancer', fallbackColor: '#9561d8' },
+  alb: { heading: 'Application Load Balancer', fallbackColor: '#5d63dc' },
   nlb: { heading: 'Network Load Balancer', fallbackColor: '#5b5fc7' },
   listener: { heading: 'Load Balancer Listener', fallbackColor: '#4f46e5' },
   listener_rule: { heading: 'Listener Rule', fallbackColor: '#6366f1' },
@@ -350,42 +355,6 @@ function ConnectedResources({ graph, rows, selectedId, onSelect }) {
   </section>;
 }
 
-
-function Icon({ name, size = 16 }) {
-  const paths = {
-    pin: <><path d="m15 3 6 6-3 1-4 5v4l-9-9h4l5-4zM9 15l-6 6" /></>,
-    minus: <path d="M5 12h14" />,
-    location: <><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></>,
-    image: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-5 5 5"/></>,
-    list: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></>,
-    network: <><circle cx="4.5" cy="6" r="2" /><circle cx="15.5" cy="5" r="2" /><circle cx="10" cy="16" r="2" /><path d="m6.2 7.2 2.5 6.8M13.8 6.3l-2.5 7.4M6.5 6.3l7 0" /></>,
-    refresh: <><path d="M18 8a6.6 6.6 0 0 0-11.2-2L5 8" /><path d="M5 4v4h4M6 16a6.6 6.6 0 0 0 11.2 2L19 16" /><path d="M19 20v-4h-4" /></>,
-    fit: <><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M21 16v5h-5" /><path d="M3 8l5-5M16 3l5 5M3 16l5 5M16 21l5-5" /></>,
-    close: <path d="m6 6 12 12M18 6 6 18" />,
-    database: <><ellipse cx="12" cy="5" rx="7" ry="3" /><path d="M5 5v7c0 1.7 3.1 3 7 3s7-1.3 7-3V5M5 12v7c0 1.7 3.1 3 7 3s7-1.3 7-3v-7" /></>,
-    cloud: <path d="M17.5 18.5H7a4.5 4.5 0 1 1 1.2-8.8A5.8 5.8 0 0 1 19 12a3.3 3.3 0 0 1-1.5 6.5Z" />,
-    grid: <><rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1" /><rect x="14" y="3.5" width="6.5" height="6.5" rx="1" /><rect x="3.5" y="14" width="6.5" height="6.5" rx="1" /><rect x="14" y="14" width="6.5" height="6.5" rx="1" /></>,
-    cursor: <path d="m5 3 14 8-6.2 1.8L11 19z" />,
-    pen: <><path d="m4 20 4.5-1 10.8-10.8-3.5-3.5L5 15.5 4 20Z" /><path d="m13.8 6.7 3.5 3.5M4 20h16" /></>,
-    link: <><path d="M10.3 13.7a4 4 0 0 0 5.7.1l2.3-2.3a4 4 0 0 0-5.7-5.7l-1.3 1.3" /><path d="M13.7 10.3a4 4 0 0 0-5.7-.1l-2.3 2.3a4 4 0 0 0 5.7 5.7l1.3-1.3" /></>,
-    search: <><circle cx="10.5" cy="10.5" r="5.7" /><path d="m15 15 4.2 4.2" /></>,
-    check: <path d="m5 12 4 4L19 6" />,
-    layers: <><path d="m12 3 8.4 4.6L12 12.2 3.6 7.6zM3.6 12.1 12 16.7l8.4-4.6M3.6 16.6 12 21.2l8.4-4.6" /></>,
-    chevronDown: <path d="m7 10 5 5 5-5" />,
-    resizeHorizontal: <><path d="m8 7-5 5 5 5M16 7l5 5-5 5M3 12h18" /></>,
-    resizeDiagonal: <><path d="M8 16 16 8M11 17h6v-6" /></>,
-    plus: <><path d="M12 5v14M5 12h14" /></>,
-    download: <><path d="M12 3v12M7.5 10.5 12 15l4.5-4.5" /><path d="M5 20h14" /></>,
-    upload: <><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5" /><path d="M5 20h14" /></>,
-    undo: <><path d="M9 7 4 12l5 5" /><path d="M5 12h8.5a5.5 5.5 0 0 1 5.5 5.5V19" /></>,
-    redo: <><path d="m15 7 5 5-5 5" /><path d="M19 12h-8.5A5.5 5.5 0 0 0 5 17.5V19" /></>,
-    trash: <><path d="M4.5 7h15M9 7V4.5h6V7M7 7l.8 13h8.4L17 7M10 10.5v6M14 10.5v6" /></>,
-    info: <><circle cx="12" cy="12" r="8.5" /><path d="M12 10.8v5.1M12 7.8h.01" /></>,
-    moon: <><path d="M20.4 15.2A8.5 8.5 0 0 1 8.8 3.6 8.6 8.6 0 1 0 20.4 15.2Z" /></>,
-    sun: <><circle cx="12" cy="12" r="3.5" /><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4" /></>
-  };
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] || paths.info}</svg>;
-}
 
 function PlanningServiceIcon({ service, small = false }) {
   const src = PLANNING_ICON_PATHS[service.key];
@@ -1267,7 +1236,7 @@ function PlanningWorkspace({ planning }) {
 
   useEffect(() => {
     const handlePlanningShortcut = (event) => {
-      if (terraformReview || templatesOpen) return;
+      if (terraformReview || templatesOpen || document.querySelector('dialog[open]')) return;
       if (comparisonDialogRef.current?.open) return;
       const target = event.target;
       const isDocumentMenuItem = target instanceof HTMLElement && target.closest('[role="menuitemradio"]');
@@ -1641,10 +1610,19 @@ export default function App() {
   const [pins, setPins] = useState(() => new Set());
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [focus, setFocus] = useState(null);
+  const [analysisSelection, setAnalysisSelection] = useState(null);
+  const [resultScope, setResultScope] = useState(null);
   const zoomLabelRef = useRef(null);
   const [readyGraph, setReadyGraph] = useState(null);
   const [exporting, setExporting] = useState(false);
-  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [commandsOpen, setCommandsOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const searchInput = useRef(null);
+  const [expanded, setExpanded] = useState(false);
+  const [showLabels, setShowLabels] = useState(false);
+  const [layout, setLayout] = useState('reset');
+  const originalLayout = useRef(null);
   const exportMenuRef = useRef(null);
   const inspectorRef = useRef(null);
   const [theme, setTheme] = useState(() => {
@@ -1690,7 +1668,7 @@ export default function App() {
   const [selectedEdge, setSelectedEdge] = useState(null);
   const [hoveredResource, setHoveredResource] = useState(null);
   const [hoveredEdge, setHoveredEdge] = useState(null);
-  const [inspectorWidth, setInspectorWidth] = useState(300);
+  const [inspectorWidth, setInspectorWidth] = useState(312);
   const [pendingPlanImport, setPendingPlanImport] = useState(null);
   const hasDesktop = Boolean(window.awsomeDesktop?.invoke);
   const planning = usePlanningDocument(PLANNING_SERVICES);
@@ -1800,7 +1778,7 @@ export default function App() {
 
   useEffect(() => {
     const invoke = window.awsomeDesktop?.invoke;
-    if (!invoke) return;
+    if (!invoke || !sourcesOpen) return;
     let cancelled = false;
     setAvailableRegions([]);
     setSourceHint('Checking enabled regions…');
@@ -1817,7 +1795,7 @@ export default function App() {
       });
     }, 350);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [profile]);
+  }, [profile, sourcesOpen]);
 
   const destroyGraph = useCallback(() => {
     stopLiveDragAutoPan();
@@ -1860,7 +1838,7 @@ export default function App() {
   useEffect(() => {
     const frame = window.requestAnimationFrame(applyZoomedFit);
     return () => window.cancelAnimationFrame(frame);
-  }, [sourcesOpen, applyZoomedFit]);
+  }, [sourcesOpen, collapsed, expanded, applyZoomedFit]);
 
   const adjustLiveZoom = useCallback((factor) => {
     const cy = cyInstanceRef.current;
@@ -1872,6 +1850,7 @@ export default function App() {
   }, []);
 
   const inspectLiveNode = useCallback((node) => {
+    setCollapsed(false);
     setComparison(null);
     setSelectedEdge(null);
     setSelectedNode({
@@ -1897,19 +1876,19 @@ export default function App() {
     const darkGraph = theme === 'dark';
     const graphColors = darkGraph
       ? {
-          nodeBackground: '#16283d',
+          nodeBackground: '#22283c',
           nodeText: '#edf5ff',
-          nodeBorder: '#425663',
-          edge: '#88a9c4',
+          nodeBorder: '#414b68',
+          edge: '#7784ae',
           edgeText: '#c5d7e8',
           edgeTextBackground: '#102033',
           edgeTextBorder: '#27435d'
         }
       : {
           nodeBackground: '#ffffff',
-          nodeText: '#162033',
-          nodeBorder: '#cdd7e1',
-          edge: '#8ca3bd',
+          nodeText: '#1b223c',
+          nodeBorder: '#d3daea',
+          edge: '#96a4c5',
           edgeText: '#53657a',
           edgeTextBackground: '#ffffff',
           edgeTextBorder: '#e2e8f0'
@@ -1931,6 +1910,7 @@ export default function App() {
     destroyGraph();
     const cy = cytoscape({
       container: cyContainerRef.current,
+      pixelRatio: Math.min(2, Math.max(window.devicePixelRatio, width * height < 2100000 && nodes.length < 600 ? 2 : 1)),
       elements: { nodes, edges },
       style: [
         { selector: 'node', style: {
@@ -1943,9 +1923,10 @@ export default function App() {
           'text-margin-x': -153, 'text-margin-y': -10, 'text-wrap': 'ellipsis', 'text-max-width': 142,
           'border-color': graphColors.nodeBorder, 'border-width': 1.4, 'overlay-opacity': 0
         } },
-        { selector: 'node.hovered', style: { 'border-color': '#6fa8e8', 'border-width': 2.4 } },
-        { selector: 'node.connected-node', style: { 'border-color': '#4f83cc' } },
-        { selector: 'node:selected', style: { 'border-color': darkGraph ? '#68d5c8' : '#08776f', 'border-width': 2.6 } },
+        { selector: 'node.pinned', style: { 'border-color': darkGraph ? '#a5a0ff' : '#8c89fa', 'border-width': 2, 'border-style': 'dashed' } },
+        { selector: 'node.hovered', style: { 'border-color': '#7775f0', 'border-width': 2.4 } },
+        { selector: 'node.connected-node', style: { 'border-color': '#6964e2' } },
+        { selector: 'node:selected', style: { 'border-color': darkGraph ? '#aca6ff' : '#5854e8', 'border-width': 2.6 } },
         { selector: 'edge', style: {
           width: 2, 'line-color': graphColors.edge, 'target-arrow-color': graphColors.edge,
           'target-arrow-shape': 'triangle', 'arrow-scale': 1.2, 'control-point-step-size': 36,
@@ -1956,7 +1937,11 @@ export default function App() {
           'text-background-opacity': 0.92, 'text-background-padding': 3, 'text-border-color': graphColors.edgeTextBorder,
           'text-border-width': 0.5, 'text-border-opacity': 0.9, 'overlay-opacity': 0
         } },
-        { selector: 'edge.connected-hover, edge:selected', style: { width: 2.8, 'line-color': '#6fa8e8', 'target-arrow-color': '#6fa8e8' } }
+        { selector: 'edge.horizontal', style: { 'curve-style': 'round-taxi', 'taxi-direction': 'horizontal' } },
+        { selector: 'edge.vertical', style: { 'curve-style': 'round-taxi', 'taxi-direction': 'vertical' } },
+        { selector: 'edge.grid', style: { 'curve-style': 'bezier' } },
+        { selector: 'edge.no-caption', style: { label: '' } },
+        { selector: 'edge.connected-hover, edge:selected', style: { width: 2.8, 'line-color': '#7775f0', 'target-arrow-color': '#7775f0' } }
       ],
       layout: sample || previous ? { name: 'preset', fit: false } : {
         name: 'breadthfirst', directed: true, animate: false, fit: false, spacingFactor: 1.2,
@@ -1971,6 +1956,9 @@ export default function App() {
       userPanningEnabled: true
     });
     cyInstanceRef.current = cy;
+    if (!previous) {
+      originalLayout.current = new Map(cy.nodes().map(node => [node.id(), { ...node.position() }]));
+    }
     // Wheel zoom fires continuously. Update only the readout, not all inventory rows.
     cy.on('zoom', () => {
       if (zoomLabelRef.current) zoomLabelRef.current.textContent = Math.round(cy.zoom() * 100) + '%';
@@ -1991,7 +1979,8 @@ export default function App() {
         const distance = Math.hypot(target.x - source.x, target.y - source.y);
         const caption = edge.data('displayLabel');
         const width = labelContext?.measureText(caption).width ?? caption.length * 7;
-        const visibleLabel = !sample && canShowLiveEdgeLabel(distance, width) ? caption : '';
+        const verticalGap = Math.abs(target.y - source.y);
+        const visibleLabel = (verticalGap > 64 || canShowLiveEdgeLabel(distance, width)) ? caption : '';
         if (edge.data('visibleLabel') !== visibleLabel) edge.data('visibleLabel', visibleLabel);
       }));
     };
@@ -2100,6 +2089,7 @@ export default function App() {
     cy.on('tap', 'node', (event) => inspectLiveNode(event.target.data()));
     cy.on('tap', 'edge', (event) => {
       const edge = event.target;
+      setCollapsed(false);
       setComparison(null);
       setSelectedNode(null);
       setSelectedEdge({
@@ -2119,11 +2109,42 @@ export default function App() {
     renderedGraphRef.current = { graph, theme, container: cyContainerRef.current };
   }, [applyZoomedFit, destroyGraph, inspectLiveNode, stopLiveDragAutoPan, theme]);
 
+  useEffect(() => {
+    const cy = cyInstanceRef.current;
+    if (!readyGraph || !cy || cy.destroyed()) return;
+    cy.batch(() => {
+      cy.edges().toggleClass('no-caption', !showLabels);
+      cy.edges().removeClass('horizontal vertical grid');
+      if (layout !== 'reset') cy.edges().addClass(layout);
+    });
+  }, [readyGraph, layout, showLabels]);
+
+  useEffect(() => {
+    const cy = cyInstanceRef.current;
+    if (!readyGraph || !cy || cy.destroyed()) return;
+    cy.batch(() => cy.nodes().forEach(node => { node.toggleClass('pinned', pins.has(node.id())); }));
+  }, [readyGraph, pins]);
+
+  function arrangeTopology(nextLayout) {
+    const cy = cyInstanceRef.current;
+    if (!cy || cy.destroyed() || readyGraph !== topologyGraph) return;
+    let positions = originalLayout.current;
+    if (nextLayout !== 'reset') {
+      const nodes = topologyGraph.nodes.map(({ data }) => ({ id: data.id, width: 224, height: 76 }));
+      const arranged = arrangeGraph(nodes, topologyGraph.edges.map(edge => edge.data), nextLayout);
+      positions = new Map(arranged.map(node => [node.id, { x: node.x + 112, y: node.y + 38 }]));
+    }
+    cy.nodes().positions(node => positions.get(node.id()));
+    setLayout(nextLayout);
+    window.requestAnimationFrame(applyZoomedFit);
+  }
+
   const focusIds = useMemo(() => focus && neighborhoodIds(topologyGraph, focus.id, focus.hops), [focus, topologyGraph]);
-  const includedIds = pinnedOnly ? pins : focusIds;
+  const includedIds = pinnedOnly ? pins : focusIds || resultScope?.ids;
+  const counts = useMemo(() => topologyGraph && connectionCounts(topologyGraph), [topologyGraph]);
   const filteredTopologyGraph = useMemo(
-    () => filterLiveTopologyGraph(topologyGraph, { query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions, includedIds }),
-    [liveSearch, selectedLiveTypes, selectedLiveRegions, topologyGraph, includedIds]
+    () => filterLiveTopologyGraph(topologyGraph, { query: liveSearch, selectedTypes: selectedLiveTypes, selectedRegions: selectedLiveRegions, includedIds, services: SERVICE_MAP, edgeIds: resultScope?.edgeIds }),
+    [liveSearch, selectedLiveTypes, selectedLiveRegions, topologyGraph, includedIds, resultScope]
   );
   filteredGraphRef.current = filteredTopologyGraph;
   const hasLiveFilters = Boolean(includedIds || liveSearch.trim() || selectedLiveTypes.length || selectedLiveRegions.length);
@@ -2202,7 +2223,7 @@ export default function App() {
 
   useEffect(() => {
     const handleShortcut = (event) => {
-      if (mode !== 'live' || liveView !== 'canvas' || event.defaultPrevented || event.isComposing) return;
+      if (mode !== 'live' || liveView !== 'canvas' || document.querySelector('dialog[open]') || event.defaultPrevented || event.isComposing) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
       const direction = getKeyboardZoomDirection(event);
@@ -2219,10 +2240,16 @@ export default function App() {
 
   const showTopology = useCallback((graph, context, snapshotId = '') => {
     setTopologyGraph(graph);
+    setAnalysisSelection(null);
     setSourcesOpen(false);
+    setCollapsed(false);
+    setExpanded(false);
+    setShowLabels(context.origin !== 'sample');
+    setLayout('reset');
     setPins(new Set());
     setPinnedOnly(false);
     setFocus(null);
+    setResultScope(null);
     const warnings = Array.isArray(graph?.warnings)
       ? graph.warnings.filter((warning) => typeof warning === 'string' && warning.trim())
       : [];
@@ -2248,8 +2275,8 @@ export default function App() {
     return { nodes, edges, warnings };
   }, []);
 
-  const openSample = useCallback(() => {
-    const { graph, context } = sampleTopology();
+  const openSample = useCallback((id) => {
+    const { graph, context } = sampleTopology(id);
     showTopology(graph, context);
     setLiveView('canvas');
     setComparison(null);
@@ -2257,8 +2284,8 @@ export default function App() {
   }, [showTopology]);
 
   useEffect(() => {
-    if (!hasDesktop) openSample();
-  }, [hasDesktop, openSample]);
+    openSample();
+  }, [openSample]);
 
   const fetchTopology = useCallback(async () => {
     if (scanRequestRef.current || snapshotActionRef.current) return;
@@ -2323,6 +2350,7 @@ export default function App() {
           const issue = savedScanComparisonIssue(baseline, current);
           if (issue) throw new Error(issue);
           setLiveView(view => view === 'analysis' ? 'canvas' : view);
+          setCollapsed(false);
           setComparison(buildSnapshotComparison(baseline, current));
         } catch (err) {
           followUpErrors.push(`Could not compare with the previous scan: ${err?.message || err}`);
@@ -2392,6 +2420,7 @@ export default function App() {
       const issue = savedScanComparisonIssue(selected, displayedScan);
       if (issue) throw new Error(issue);
       setLiveView(view => view === 'analysis' ? 'canvas' : view);
+      setCollapsed(false);
       setComparison({ ...buildSnapshotComparison(selected, displayedScan), manual: true });
     } catch (err) { setError(`Could not compare scans: ${err?.message || err}`); }
   };
@@ -2440,6 +2469,7 @@ export default function App() {
 
   const switchMode = useCallback((nextMode) => {
     if (nextMode === mode) return;
+    setExpanded(false);
     startTransition(() => setMode(nextMode));
   }, [mode]);
 
@@ -2554,12 +2584,36 @@ export default function App() {
     download(blob, 'awsome-resource-inventory.csv');
   };
 
+  const exportRelationships = () => {
+    const csv = relationshipCsv(inventoryRows, filteredTopologyGraph.edges, edge => toDisplayEdge(edge).data.fullLabel);
+    download(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }), 'awsome-connections.csv');
+  };
+
   const clearLiveFilters = () => {
     setLiveSearch('');
     setSelectedLiveTypes([]);
     setSelectedLiveRegions([]);
     setFocus(null);
+    setResultScope(null);
     setPinnedOnly(false);
+  };
+
+  const analyze = (view, start = selectedNode?.id, end) => {
+    const exampleEnd = topologyContext?.example === 'regional' ? 4 : topologyGraph.nodes.length - 1;
+    setAnalysisSelection({
+      view,
+      start: start || (isSample ? topologyGraph.nodes[0].data.id : ''),
+      end: end || (!start && isSample && view === 'path' ? topologyGraph.nodes[exampleEnd].data.id : '')
+    });
+    goToView('analysis');
+  };
+
+  const showResult = (name, ids, edges) => {
+    clearLiveFilters();
+    closeSelection();
+    setComparison(null);
+    setResultScope({ name, ids: new Set(ids), edgeIds: edges && new Set(edges.map(edge => edge.data.id)) });
+    setLiveView('canvas');
   };
 
   const togglePin = (id) => {
@@ -2630,26 +2684,108 @@ export default function App() {
     setInspectorWidth((current) => Math.max(220, Math.min(maxInspectorWidth(), current + (event.key === 'ArrowLeft' ? 20 : -20))));
   };
 
+  const toggleTheme = () => setTheme(current => current === 'dark' ? 'light' : 'dark');
+  const goToView = view => {
+    setExpanded(false);
+    setMode('live');
+    setLiveView(view);
+  };
+
+  useEffect(() => {
+    function shortcut(event) {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandsOpen(true);
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.target.closest('input,textarea,select,[contenteditable]')) return;
+      if (mode !== 'live') return;
+      if (event.key === '/' && searchInput.current) {
+        event.preventDefault();
+        searchInput.current.select();
+      }
+      if (event.key === 'Escape' && !document.querySelector('details[open]')) {
+        if (expanded) { setExpanded(false); return; }
+        setSelectedNode(null);
+        setSelectedEdge(null);
+        cyInstanceRef.current?.elements(':selected').unselect();
+      }
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [mode, expanded]);
+
+  const actions = commandsOpen && [
+    { title: 'Open topology canvas', icon: 'network', run: () => goToView('canvas') },
+    { title: 'Browse resource inventory', icon: 'list', run: () => goToView('inventory') },
+    { title: 'Analyze topology', icon: 'route', run: () => analyze('path') },
+    { title: 'Connection groups', icon: 'network', run: () => analyze('groups') },
+    { title: 'Compare resources', icon: 'compare', run: () => analyze('compare') },
+    { title: 'Simulate removal', icon: 'layers', run: () => analyze('removal') },
+    { title: 'Review plan coverage', icon: 'chart', run: () => analyze('plan') },
+    { title: 'Open architecture planner', icon: 'grid', run: () => switchMode('planning') },
+    ...(hasDesktop && !sourceBusy ? [{ title: 'AWS profiles and saved scans', icon: 'cloud', run: () => {
+      goToView('canvas');
+      setSourcesOpen(true);
+    } }] : []),
+    ...(mode === 'live' && !analysisActive ? [
+      { title: 'Find a resource', icon: 'search', shortcut: '/', run: () => searchInput.current?.select() },
+      ...(liveView === 'canvas' ? [{ title: 'Fit topology to view', icon: 'fit', shortcut: '0', run: applyZoomedFit }] : []),
+      ...(hasLiveFilters ? [{ title: 'Clear filters', icon: 'filter', run: clearLiveFilters }] : [])
+    ] : []),
+    { title: theme === 'light' ? 'Switch to dark theme' : 'Switch to light theme', icon: theme === 'light' ? 'moon' : 'sun', run: toggleTheme }
+  ].map(action => ({ ...action, group: 'Quick actions' })).concat(
+    planning.librarySummaries.map(item => ({
+      group: 'Architectures', title: item.name, detail: `${item.nodeCount} services`, icon: 'layers',
+      run: () => { planning.openArchitecture(item.id); switchMode('planning'); }
+    })),
+    sourceBusy ? [] : examples.map(example => ({
+      group: 'Sample topologies', title: example.title, icon: example.icon,
+      run: () => { openSample(example.id); switchMode('live'); }
+    }))
+  );
+
   return <main className={styles.appShell} data-theme={theme}>
     <section className={styles.mainView}>
+      {commandsOpen && <CommandPalette actions={actions} graph={topologyGraph} context={topologyContext} services={SERVICE_MAP}
+        onResource={data => { setMode('live'); revealPin(data); }} onClose={() => setCommandsOpen(false)}/>}
       <header className={styles.topbar}>
         <div className={styles.brandLockup}><span className={styles.brandMark}><img src={logo} alt="" aria-hidden="true" draggable="false" /></span><div><span className={styles.brandName}>awsome</span></div></div>
         <nav className={styles.modeSwitch} aria-label="Workspace mode"><button type="button" className={mode === 'live' ? styles.modeActive : ''} aria-pressed={mode === 'live'} onClick={() => switchMode('live')}><Icon name="network" size={15} />Topology</button><button type="button" className={mode === 'planning' ? styles.modeActive : ''} aria-pressed={mode === 'planning'} onClick={() => switchMode('planning')}><Icon name="grid" size={14} />Planner</button></nav>
         <div className={styles.topbarMeta}>
+          <button type="button" className={styles.quickFind} onClick={() => setCommandsOpen(true)} aria-label="Quick actions" title="Quick actions (Ctrl+K)">
+            <Icon name="search" size={17}/> <span>Quick actions</span> <kbd>Ctrl K</kbd>
+          </button>
           {mode === 'live' && <span className={styles.connectionState}>
             {hasDesktop ? <><i />{loading ? 'Scanning' : 'Scanner ready'}</> : <><Icon name="cloud" />Offline mode</>}
           </span>}
-          <button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={() => setTheme((current) => current === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>
+          <button type="button" className={styles.themeToggle} aria-pressed={theme === 'dark'} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'} onClick={toggleTheme}><Icon name={theme === 'dark' ? 'sun' : 'moon'} size={17} /></button>
         </div>
       </header>
       {mode === 'planning' ? <div className={styles.modeStage}><PlanningWorkspace planning={planning} /></div> : null}
       <div className={styles.modeStage} hidden={mode !== 'live'}>
       <div className={styles.workspaceHeading}>
         <div className={styles.topologyTitle}>
-          <h1>{isSample ? 'Web application' : topologyContext ? topologyContext.profile : 'Live topology'}</h1>
+          <h1>
+            <Popover label="Choose topology" disabled={sourceBusy} className={styles.sourceTrigger}
+              trigger={<>{isSample ? topologyContext.title : topologyContext?.profile || 'Live topology'} <Icon name="chevronDown" size={19}/></>}>
+              {close => <>
+                <strong>Sample topologies</strong>
+                {examples.map(item => <button type="button" key={item.id} aria-pressed={item.id === topologyContext?.example}
+                  onClick={() => { close(); openSample(item.id); }}>
+                  <Icon name={item.icon} size={19}/><div>{item.title}<small>{item.description}</small></div>
+                  {item.id === topologyContext?.example && <Icon name="check"/>}
+                </button>)}
+                {hasDesktop && <><hr/><button type="button" onClick={() => { close(); setSourcesOpen(true); }}>
+                  <Icon name="cloud" size={19}/> AWS profiles and saved scans
+                </button></>}
+              </>}
+            </Popover>
+          </h1>
           {topologyContext && <>
             <span className={styles.sourceBadge}>{isSample ? 'Sample' : topologyContext.origin === 'saved' ? 'Saved scan' : 'AWS scan'}</span>
-            <span><Icon name="location" size={15} />{topologyContext.region}</span>
+            <span><Icon name="globe" size={15} />{topologyRegions.length > 1 ? topologyRegions.length + ' regions' : topologyContext.region}</span>
             {!isSample && <span>{new Date(topologyContext.loadedAt).toLocaleString()}</span>}
           </>}
         </div>
@@ -2675,6 +2811,9 @@ export default function App() {
               </button>
               <button type="button" onClick={exportVisibleResources} disabled={sourceBusy || !inventoryRows.length}>
                 <Icon name="list" />{hasLiveFilters ? 'Export filtered CSV' : 'Export CSV'}
+              </button>
+              <button type="button" onClick={exportRelationships} disabled={sourceBusy || !filteredTopologyGraph.edges.length}>
+                <Icon name="link"/>{hasLiveFilters ? 'Filtered connections CSV' : 'Connections CSV'}
               </button>
             </div>
           </details>}
@@ -2740,18 +2879,26 @@ export default function App() {
       <div className={styles.status} role="status">
         {status ? <><span className={`${styles.statusDot} ${loading ? styles.statusDotLoading : ''}`} />{status}</> : null}
       </div>
-      <div ref={workspaceRef} className={`${styles.workspace} ${!topologyGraph || analysisActive ? styles.workspaceEmpty : ''}`} style={{ '--inspector-width': `${inspectorWidth}px` }}>
+      <div ref={workspaceRef} className={`${styles.workspace} ${expanded && liveView === 'canvas' ? styles.expanded : ''} ${!topologyGraph || analysisActive || collapsed ? styles.workspaceEmpty : ''}`} style={{ '--inspector-width': `${inspectorWidth}px` }}>
         <section className={styles.graphPanel} aria-label={analysisActive ? 'Analyze scan' : inventoryActive ? 'AWS resource inventory' : 'AWS topology graph'}>
           {topologyGraph && <div className={styles.canvasTools}>
             <div className={styles.viewSwitch} role="group" aria-label="Topology view">
               <button type="button" aria-pressed={liveView === 'canvas'} onClick={() => setLiveView('canvas')}><Icon name="network" />Canvas</button>
-              <button type="button" aria-pressed={inventoryActive} onClick={() => setLiveView('inventory')}><Icon name="list" />Inventory</button>
-              <button type="button" aria-pressed={analysisActive} onClick={() => setLiveView('analysis')}><Icon name="layers" />Analyze</button>
+              <button type="button" aria-pressed={inventoryActive} onClick={() => goToView('inventory')}><Icon name="list" />Inventory</button>
+              <button type="button" aria-pressed={analysisActive} onClick={() => analysisSelection ? goToView('analysis') : analyze('path')}><Icon name="layers" />Analyze</button>
             </div>
             {!analysisActive && <div className={styles.liveResultControls}>
               <label className={styles.liveSearchBox}><Icon name="search" size={17} />
-                <input type="search" value={liveSearch} onChange={event => setLiveSearch(event.target.value)}
-                  disabled={loading} placeholder="Find a resource…" aria-label="Search live topology resources" />
+                <input type="search" ref={searchInput} value={liveSearch} onChange={event => setLiveSearch(event.target.value)}
+                  disabled={loading} placeholder="Find a resource…" aria-label="Search live topology resources"
+                  onKeyDown={event => {
+                    if (event.key === 'Escape') { event.preventDefault(); setLiveSearch(''); event.currentTarget.blur(); }
+                    if (event.key === 'Enter' && inventoryRows.length) {
+                      inspectInventoryResource(inventoryRows[0]);
+                      event.currentTarget.blur();
+                    }
+                  }} />
+                {!liveSearch && <kbd>/</kbd>}
               </label>
               <button type="button" className={styles.secondaryBtn} aria-pressed={pinnedOnly}
                 disabled={!pins.size && !pinnedOnly} title={pins.size ? 'Show only pinned resources' : 'Pin a resource from its details first'}
@@ -2759,11 +2906,14 @@ export default function App() {
                   clearLiveFilters();
                   setPinnedOnly(!pinnedOnly);
                   closeSelection();
-                }}><Icon name="pin" />Pinned {pins.size}</button>
+                }}><Icon name="pin" />Pinned{pins.size > 0 && ' ' + pins.size}</button>
+              {collapsed && <button type="button" className={styles.secondaryBtn} onClick={() => setCollapsed(false)}
+                aria-label="Show overview" title="Show overview"><Icon name="panel"/></button>}
             </div>}
           </div>}
           {hasLiveFilters && !analysisActive && <div className={styles.filterStrip}>
             <span role="status">{inventoryRows.length} of {topologyStats.nodes} resources · {filteredTopologyGraph.edges.length} of {topologyStats.edges} connections</span>
+            {resultScope && <strong>{resultScope.name}</strong>}
             {focus && <>
               <strong>{focus.name}</strong>
               {[1, 2].map(hops => <button type="button" key={hops} aria-pressed={focus.hops === hops}
@@ -2792,17 +2942,23 @@ export default function App() {
               <button type="button" onClick={applyZoomedFit} aria-label="Fit topology to view" title="Fit topology to view (0)"><Icon name="fit" /></button>
               <button type="button" onClick={focusFirstResult} aria-label="Focus first matching resource" title="Focus first matching resource"><Icon name="cursor" /></button>
             </div>}
+            {liveView === 'canvas' && inventoryRows.length > 0 && readyGraph === topologyGraph && (
+              <CanvasTools cy={cyInstanceRef.current} services={SERVICE_MAP} graph={filteredTopologyGraph}
+                expanded={expanded} toggleExpanded={() => setExpanded(!expanded)}
+                onArrange={arrangeTopology} onReset={() => arrangeTopology('reset')}
+                labels={showLabels} onToggleLabels={() => setShowLabels(!showLabels)}/>
+            )}
             <div
               ref={cyContainerRef}
               className={`${styles.cy} ${topologyGraph ? styles.cyInteractive : ''} ${inventoryActive || analysisActive ? styles.cyConcealed : ''}`}
               title={topologyGraph ? 'Drag empty canvas space to move around the topology' : undefined}
             />
             {analysisActive && topologyContext && <TopologyAnalysis key={topologyContext.loadedAt} graph={topologyGraph} context={topologyContext}
-              regions={topologyRegions} services={SERVICE_MAP} planningServices={planningServiceByKey} plan={planning.planningDocument} initialId={selectedNode?.id}
+              regions={topologyRegions} services={SERVICE_MAP} planningServices={planningServiceByKey} plan={planning.planningDocument} selection={analysisSelection} setSelection={setAnalysisSelection} onShow={showResult} onInspect={revealPin}
               onPlan={openTopologyInPlanning} planDisabled={sourceBusy} edgeLabel={toDisplayEdge} />}
             {inventoryActive && inventoryRows.length ? <ResourceInventory
-              key={JSON.stringify([topologyContext?.loadedAt, liveSearch, selectedLiveTypes, selectedLiveRegions, focus, pinnedOnly])}
-              rows={inventoryRows}
+              key={JSON.stringify([topologyContext?.loadedAt, liveSearch, selectedLiveTypes, selectedLiveRegions, focus, pinnedOnly, resultScope?.name])}
+              rows={inventoryRows} pins={pins} togglePin={togglePin} counts={counts} onAnalyze={analyze}
               selectedId={selectedNode?.id}
               onSelect={inspectInventoryResource}
             /> : null}
@@ -2812,7 +2968,7 @@ export default function App() {
           </div>}
           {liveView === 'canvas' && hoveredEdge ? <div className={styles.edgeHint}><strong>Relationship</strong><span>{hoveredEdge.label}</span></div> : null}
         </section>
-        <div className={styles.inspectorShell} hidden={!topologyGraph || analysisActive}>
+        <div className={styles.inspectorShell} hidden={!topologyGraph || analysisActive || collapsed}>
         <div className={styles.inspectorResizeHandle} role="separator" aria-label="Resize topology details" aria-orientation="vertical" aria-valuemin="220" aria-valuemax={maxInspectorWidth()} aria-valuenow={Math.round(inspectorWidth)} tabIndex={0} onPointerDown={beginInspectorResize} onPointerMove={moveInspectorResize} onPointerUp={endInspectorResize} onPointerCancel={endInspectorResize} onKeyDown={resizeInspectorByKeyboard} title="Drag left or right to resize details"><Icon name="resizeHorizontal" size={15} /></div>
         <aside ref={inspectorRef} className={styles.inspector} aria-label="Topology details">
           {comparison ? <SnapshotComparison
@@ -2837,6 +2993,10 @@ export default function App() {
               <button type="button" className={styles.secondaryBtn} onClick={() => focusResource(selectedNode, 1)}
                 title="Replace filters with this resource and its direct connections"><Icon name="network" />Focus connections</button>
             </div>
+            <div className={styles.nodeActions}>
+              <button type="button" className={styles.secondaryBtn} onClick={() => analyze('path')}><Icon name="route"/>Trace a path</button>
+              <button type="button" className={styles.secondaryBtn} onClick={() => analyze('compare')}><Icon name="compare"/>Compare</button>
+            </div>
             <dl className={styles.detailsList}>
               <div><dt>Resource ID</dt><dd>{selectedNode.resourceId}</dd></div>
               <div><dt>Resource type</dt><dd>{selectedService.heading}</dd></div>
@@ -2846,10 +3006,10 @@ export default function App() {
             </dl>
             <ConnectedResources key={selectedNode.id} graph={filteredTopologyGraph} rows={inventoryRows}
               selectedId={selectedNode.id} onSelect={inspectInventoryResource} />
-          </> : selectedEdge ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: '#4f83cc' }} />Relationship</div><button className={styles.closeButton} type="button" onClick={closeSelection} aria-label="Close relationship details"><Icon name="close" size={15} /></button></div><h2>{selectedEdge.label}</h2>{selectedEdgeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>From</dt><dd>{selectedEdge.source}</dd></div><div><dt>To</dt><dd>{selectedEdge.target}</dd></div></dl></> : topologyGraph && <TopologyOverview
+          </> : selectedEdge ? <><div className={styles.inspectorHeader}><div className={styles.resourceType}><i style={{ backgroundColor: '#6964e2' }} />Relationship</div><button className={styles.closeButton} type="button" onClick={closeSelection} aria-label="Close relationship details"><Icon name="close" size={15} /></button></div><h2>{selectedEdge.label}</h2>{selectedEdgeHidden ? <p className={styles.filteredSelectionNote}>Hidden by the current filter</p> : null}<dl className={styles.detailsList}><div><dt>From</dt><dd>{selectedEdge.source}</dd></div><div><dt>To</dt><dd>{selectedEdge.target}</dd></div></dl></> : topologyGraph && <TopologyOverview
             graph={topologyGraph} visible={filteredTopologyGraph} filtered={hasLiveFilters}
             counts={resourceCounts} services={SERVICE_MAP} selectedTypes={selectedLiveTypes}
-            toggleType={toggleLiveResourceType} pins={pins} onSelect={revealPin} onUnpin={togglePin} />}
+            toggleType={toggleLiveResourceType} onCollapse={() => setCollapsed(true)} pins={pins} onSelect={revealPin} onUnpin={togglePin} />}
         </aside>
         </div>
       </div>

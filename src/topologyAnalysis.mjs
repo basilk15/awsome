@@ -212,3 +212,27 @@ export function filterCoverageItems(items, query, resourceType) {
     return terms.every(term => fields.includes(term));
   });
 }
+
+// Connected components use the same bidirectional interpretation as simulation.
+// Keep this linear even when the scan has thousands of isolated resources.
+export function connectionGroups(index) {
+  const seen = new Set();
+  const groups = [];
+  for (const id of index.keys()) {
+    if (seen.has(id)) continue;
+    const ids = [id];
+    seen.add(id);
+    let edges = 0;
+    for (const current of ids) {
+      for (const step of index.get(current)) {
+        if (step.forward) edges++;
+        if (!seen.has(step.id)) {
+          ids.push(step.id);
+          seen.add(step.id);
+        }
+      }
+    }
+    groups.push({ ids, edges });
+  }
+  return groups.sort((a, b) => b.ids.length - a.ids.length || b.edges - a.edges);
+}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
+import { connectionGroups, filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
 import { convertLiveTopologyToPlan } from './planning/liveTopology.mjs';
 import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from './planningDocument.mjs';
 import { resourceInventoryRows } from './resourceInventory.mjs';
@@ -308,4 +308,16 @@ test('coverage search finds resources across all four groups without changing co
   assert.equal(coverage.unseen.length, 1);
   assert.equal(coverage.unverified.length, 1);
   assert.equal(coverage.local.length, 1);
+});
+
+test('connection groups include isolated nodes and count each recorded edge once', () => {
+  assert.deepEqual(connectionGroups(index), [
+    { ids: ['a', 'b', 'c', 'd', 'e'], edges: 5 },
+    { ids: ['x'], edges: 0 }
+  ]);
+  assert.deepEqual(connectionGroups(indexTopology({
+    nodes: ['a', 'b'].map(id => ({ data: { id } })),
+    edges: ['ba', 'ba', 'ab', 'bb', 'xa'].map(([source, target]) => ({ data: { source, target } }))
+  })), [{ ids: ['a', 'b'], edges: 4 }]);
+  assert.deepEqual(connectionGroups(new Map()), []);
 });
