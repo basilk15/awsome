@@ -2,6 +2,7 @@ import PlanSummary from './planning/PlanSummary.jsx';
 import { boundsOf, boxSelection, centerNodes, copySelection, pasteSelection, rowOrColumn, selectionSnapshot, translateSelection, translation } from './planning/selection.mjs';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LayoutMenu } from './CanvasTools.jsx';
+import { connectionOffsets, edgeEndpoints } from './planning/connectionGeometry.mjs';
 import { arrangeGraph } from './graphLayout.mjs';
 import { PLANNING_SERVICES, planningServiceByKey } from './planning/services.mjs';
 import { getKeyboardZoomDirection, getWheelZoomFactor, getZoomedCanvasViewport } from './liveCanvas.mjs';
@@ -16,6 +17,8 @@ import { downloadBlob } from './download.mjs';
 import { planningMarkdown, planningMermaid } from './planning/handoff.mjs';
 import {
   MAX_PLANNING_CONNECTION_LABEL_LENGTH,
+  reverseConnection,
+  reversibleConnectionIds,
   updatePlanningConnectionLabel
 } from './planning/connectionLabels.mjs';
 import {
@@ -158,7 +161,17 @@ function PlanningConnectionLabelField({ edge, otherNodeName, onCommit }) {
     <input
       value={draft}
       maxLength={MAX_PLANNING_CONNECTION_LABEL_LENGTH}
+      data-connection-id={edge.id}
       placeholder="e.g. sends HTTPS traffic"
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          setDraft(edge.label || '');
+          event.currentTarget.select();
+        }
+      }}
       aria-label={`Connection label with ${otherNodeName || 'service'}`}
       onChange={(event) => setDraft(event.currentTarget.value)}
       onBlur={commit}
@@ -315,6 +328,7 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     canvasZoom,
     canvasPan,
     feedback,
+    dismissFeedback,
     lastSavedAt,
     saveIssue,
     setNodes,
@@ -420,6 +434,8 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
   const connectionLimitReached = edges.length >= MAX_PLANNING_EDGES;
   const displayNodes = nodePreview?.ids ? translateSelection(nodes, nodePreview.ids, nodePreview) : nodePreview ? nodes.map((node) => node.id === nodePreview.id ? { ...node, ...nodePreview } : node) : nodes;
   const displayNodeById = new Map(displayNodes.map((node) => [node.id, node]));
+  const connectionLanes = useMemo(() => connectionOffsets(edges), [edges]);
+  const reversible = useMemo(() => reversibleConnectionIds(edges), [edges]);
   const displayPan = panPreview || canvasPan;
   const selectedNode = nodes.find((node) => node.id === selectedId);
   const selectedNodeService = planningServiceByKey.get(selectedNode?.serviceKey);
@@ -1159,6 +1175,22 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     setNodes(placed);
   }
 
+  function editConnection(event, edge) {
+    if (canvasTool !== 'select' || event.shiftKey) return;
+    event.stopPropagation();
+    setDetailsHidden(false);
+    setSelectedId(edge.source);
+    // The inspector fields are mounted after selecting the source. Resolve
+    // by data value since an imported edge ID need not be a CSS identifier.
+    window.requestAnimationFrame(() => {
+      const fields = planningInspectorRef.current?.querySelectorAll('input[data-connection-id]');
+      const input = Array.from(fields || []).find(field => field.dataset.connectionId === edge.id);
+      input?.focus({ preventScroll: true });
+      input?.select();
+      input?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
   const removeEdge = useCallback((edgeId) => {
     setEdges((current) => current.filter((edge) => edge.id !== edgeId));
   }, [setEdges]);
@@ -1403,7 +1435,9 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
     {editorIssue && <div role="alert" className={styles.errorBanner}>
       <p>{editorIssue}</p><button type="button" className={styles.closeButton} onClick={() => setEditorIssue('')} aria-label="Dismiss message"><Icon name="close"/></button>
     </div>}
-    {feedback && !routineSaveFeedback ? <div className={`${styles.planningFeedback} ${styles[`planningFeedback${feedback.type.charAt(0).toUpperCase()}${feedback.type.slice(1)}`]}`} role={feedback.type === 'error' ? 'alert' : 'status'}><Icon name={feedback.type === 'error' ? 'info' : 'layers'} size={14} /><span>{feedback.text}</span></div> : null}
+    {feedback && !routineSaveFeedback ? <div className={`${styles.planningFeedback} ${styles[`planningFeedback${feedback.type.charAt(0).toUpperCase()}${feedback.type.slice(1)}`]}`} role={feedback.type === 'error' ? 'alert' : 'status'}><Icon name={feedback.type === 'error' ? 'info' : 'layers'} size={14} /><span>{feedback.text}</span>
+      <button type="button" aria-label="Dismiss planner notification" onClick={dismissFeedback}><Icon name="close" size={15}/></button>
+    </div> : null}
     {terraformReview ? <TerraformPlanReview review={terraformReview} onFinish={importGraph => {
       const error = finishTerraformReview(importGraph);
       if (importGraph && !error) pendingFit.current = true;
@@ -1501,28 +1535,22 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
               const source = displayNodeById.get(edge.source);
               const target = displayNodeById.get(edge.target);
               if (!source || !target) return null;
-              const sourceCenter = { x: source.x + (source.width || DEFAULT_PLANNING_NODE_WIDTH) / 2, y: source.y + (source.height || DEFAULT_PLANNING_NODE_HEIGHT) / 2 };
-              const targetCenter = { x: target.x + (target.width || DEFAULT_PLANNING_NODE_WIDTH) / 2, y: target.y + (target.height || DEFAULT_PLANNING_NODE_HEIGHT) / 2 };
-              const delta = { x: targetCenter.x - sourceCenter.x, y: targetCenter.y - sourceCenter.y };
-              const sourceScale = Math.min(
-                (source.width || DEFAULT_PLANNING_NODE_WIDTH) / 2 / Math.max(1, Math.abs(delta.x)),
-                (source.height || DEFAULT_PLANNING_NODE_HEIGHT) / 2 / Math.max(1, Math.abs(delta.y))
-              );
-              const targetScale = Math.min(
-                (target.width || DEFAULT_PLANNING_NODE_WIDTH) / 2 / Math.max(1, Math.abs(delta.x)),
-                (target.height || DEFAULT_PLANNING_NODE_HEIGHT) / 2 / Math.max(1, Math.abs(delta.y))
-              );
-              const x1 = sourceCenter.x + (delta.x * sourceScale);
-              const y1 = sourceCenter.y + (delta.y * sourceScale);
-              const x2 = targetCenter.x - (delta.x * targetScale);
-              const y2 = targetCenter.y - (delta.y * targetScale);
+              const { x1, y1, x2, y2, labelX, labelY } = edgeEndpoints(source, target, connectionLanes.get(edge.id));
               const captionWidth = Math.min(DEFAULT_PLANNING_NODE_WIDTH,
-                source.width || DEFAULT_PLANNING_NODE_WIDTH, target.width || DEFAULT_PLANNING_NODE_WIDTH);
-              return <g key={edge.id}>
+                source.width, target.width, Math.abs(y1 - y2) > 50 ? 160 : Math.max(32, Math.abs(x2 - x1) - 6));
+              return <g key={edge.id} className={canvasTool === 'select' ? styles.editableConnection : undefined}
+                onPointerDown={event => {
+                  if (canvasTool !== 'select' || event.shiftKey) return;
+                  event.stopPropagation();
+                  commitInspectorInput();
+                }}
+                onClick={event => editConnection(event, edge)}>
+                <title>{source.name} → {target.name}{edge.label ? ' · ' + edge.label : ''}</title>
                 <line x1={x1} y1={y1} x2={x2} y2={y2} />
-                {showLabels && edge.label ? <foreignObject x={(sourceCenter.x + targetCenter.x - captionWidth) / 2}
-                  y={(sourceCenter.y + targetCenter.y) / 2 - 24} width={captionWidth} height={18}>
-                  <div className={styles.connectionCaption}>{edge.label}</div>
+                <path data-planning-connection={edge.id} d={`M${x1} ${y1} L${x2} ${y2}`} fill="none" stroke="transparent" strokeWidth="14"/>
+                {showLabels && edge.label ? <foreignObject x={labelX - captionWidth / 2}
+                  y={labelY - 14} width={captionWidth} height={18}>
+                  <div className={styles.connectionCaption} title={edge.label}>{edge.label}</div>
                 </foreignObject> : null}
               </g>;
             })}
@@ -1637,11 +1665,22 @@ export default function PlanningWorkspace({ planning, pendingFit }) {
             <div><dt>Connections</dt><dd>{edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id).length}</dd></div>
           </dl>
           {selectedConnections.length ? <div className={styles.connectionList}><span>Connected relationships</span>{selectedConnections.map((edge) => {
-            const otherNode = nodes.find((node) => node.id === (edge.source === selectedNode.id ? edge.target : edge.source));
+            const otherNode = displayNodeById.get(edge.source === selectedNode.id ? edge.target : edge.source);
             return <div key={edge.id} className={styles.connectionItem}><div><button type="button" className={styles.followConnection} disabled={!otherNode}
               onClick={() => focusPlanningNode(otherNode)} title={`Go to ${otherNode?.name || 'service'}`}>
               <small>{edge.source === selectedNode.id ? 'To' : 'From'}</small> {otherNode?.name || 'service'}
-            </button><button type="button" onClick={() => removeEdge(edge.id)} aria-label={`Remove connection with ${otherNode?.name || 'service'}`} title="Remove connection"><Icon name="close" size={13} /></button></div><PlanningConnectionLabelField edge={edge} otherNodeName={otherNode?.name} onCommit={updateConnectionLabel} /></div>;
+            </button>
+            {reversible.has(edge.id) && <button type="button" className={styles.reverseLink}
+              onClick={() => setEdges(current => reverseConnection(current, edge.id))}
+              aria-label={`Reverse connection with ${otherNode?.name || 'service'}`} title="Reverse connection">
+              <Icon name="compare" size={14}/>
+            </button>}
+            <button type="button" onClick={() => removeEdge(edge.id)}
+              aria-label={`Remove connection with ${otherNode?.name || 'service'}`} title="Remove connection">
+              <Icon name="close" size={13} />
+            </button></div>
+            <PlanningConnectionLabelField edge={edge} otherNodeName={otherNode?.name} onCommit={updateConnectionLabel} />
+            </div>;
           })}</div> : null}
           <button className={styles.duplicateBtn} type="button" onClick={copyServices}
             title="Copy to any architecture (Ctrl+C)" aria-keyshortcuts="Control+c Meta+c">

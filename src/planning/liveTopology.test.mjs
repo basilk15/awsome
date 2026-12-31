@@ -6,6 +6,7 @@ import {
   convertLiveTopologyToPlan,
   IMPORTED_FROM_LIVE,
   mergePlanningGraphs,
+  topologyPlanName,
   PLANNING_CANVAS_SIZE
 } from './liveTopology.mjs';
 
@@ -514,4 +515,16 @@ test('a filter matching only unsupported resources produces no planning nodes or
   assert.equal(matching.nodes.length, 1);
   assert.deepEqual(convertLiveTopologyToPlan(matching, context), { nodes: [], edges: [] });
   assert.equal(convertLiveTopologyToPlan(graph, context).nodes.length, 5);
+});
+
+test('scan-derived plans have useful names for each scope and never collide with saved plans', () => {
+  const sample = { origin: 'sample', title: 'Web application' };
+  assert.equal(topologyPlanName(sample, 'full'), 'Web application');
+  assert.equal(topologyPlanName(sample, 'path'), 'Traced path · Web application');
+  assert.equal(topologyPlanName({ ...sample, filtered: true }, 'full'), 'Filtered · Web application');
+  const regional = { ...context, regions: ['eu-west-1', 'us-east-1'], loadedAt: '2026-12-25T09:00:00Z' };
+  const base = 'production · 2 regions · 2026-12-25';
+  assert.equal(topologyPlanName(regional, 'full', [base, base + ' (2)']), base + ' (3)');
+  const long = 'a'.repeat(120);
+  assert.equal(topologyPlanName({ profile: long }, 'full', [long]), 'a'.repeat(116) + ' (2)');
 });

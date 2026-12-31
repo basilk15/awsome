@@ -65,9 +65,14 @@ export default function usePlanningDocument(serviceCatalog) {
   const [feedback, setFeedback] = useState(() => {
     if (initialLoad.error) return { type: 'error', text: initialLoad.error };
     if (initialLibrary.warnings?.length) return { type: 'error', text: initialLibrary.warnings[0].message };
-    if (initialLoad.restored) return { type: 'success', text: `Restored “${initialLoad.document.name}” from this device.` };
     return null;
   });
+  const dismissFeedback = useCallback(() => setFeedback(null), []);
+  useEffect(() => {
+    if (feedback?.type !== 'success') return;
+    const timer = window.setTimeout(dismissFeedback, 6000);
+    return () => window.clearTimeout(timer);
+  }, [feedback, dismissFeedback]);
   const [lastSavedAt, setLastSavedAt] = useState(initialLoad.restored ? initialLoad.document.updatedAt : null);
   const [saveIssue, setSaveIssue] = useState(null);
   const [librarySummaries, setLibrarySummaries] = useState(initialLibrary.summaries || []);
@@ -440,6 +445,7 @@ export default function usePlanningDocument(serviceCatalog) {
     canvasZoom: planningDocument.viewport.zoom,
     canvasPan: planningDocument.viewport.pan,
     feedback,
+    dismissFeedback,
     lastSavedAt,
     saveIssue,
     setNodes,

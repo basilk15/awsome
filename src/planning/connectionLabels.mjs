@@ -60,3 +60,16 @@ export function updatePlanningConnectionLabel(edges, edgeId, value) {
 
   return [...edges.slice(0, index), nextEdge, ...edges.slice(index + 1)];
 }
+
+// Imported connections describe a particular directed relationship. Only
+// allow a design connection to reverse, and avoid creating a duplicate.
+export function reversibleConnectionIds(edges) {
+  const keys = new Set(edges.map(edge => JSON.stringify([edge.source, edge.target])));
+  return new Set(edges.filter(edge => !edge.provenance && !edge.sourceEdgeId && !edge.profile && !edge.region
+    && !keys.has(JSON.stringify([edge.target, edge.source]))).map(edge => edge.id));
+}
+
+export function reverseConnection(edges, edgeId) {
+  if (!reversibleConnectionIds(edges).has(edgeId)) return edges;
+  return edges.map(edge => edge.id === edgeId ? { ...edge, source: edge.target, target: edge.source } : edge);
+}

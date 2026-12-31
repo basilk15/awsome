@@ -3,6 +3,8 @@ import test from 'node:test';
 import {
   MAX_PLANNING_CONNECTION_LABEL_LENGTH,
   PlanningConnectionLabelError,
+  reverseConnection,
+  reversibleConnectionIds,
   updatePlanningConnectionLabel,
   validatePlanningConnectionLabel
 } from './connectionLabels.mjs';
@@ -92,4 +94,21 @@ test('rejects unusable edge collections and invalid updates', () => {
     () => updatePlanningConnectionLabel([], 'web-to-api', 'x'.repeat(241)),
     /at most 240 characters/
   );
+});
+
+test('manual connections can reverse with the same ID and label, preserving all other links', () => {
+  const first = { id: 'one', source: 'a', target: 'b', label: 'Calls' };
+  const imported = { id: 'two', source: 'b', target: 'c', provenance: 'imported-from-live' };
+  const other = { id: 'three', source: 'b', target: 'e', sourceEdgeId: 'source-id' };
+  const edges = [first, imported, other];
+  assert.deepEqual([...reversibleConnectionIds(edges)], ['one']);
+  const reversed = reverseConnection(edges, 'one');
+  assert.deepEqual(reversed[0], { ...first, source: 'b', target: 'a' });
+  assert.equal(reversed[1], imported);
+  assert.deepEqual(reverseConnection(reversed, 'one'), edges);
+  assert.equal(reverseConnection(edges, 'two'), edges);
+  assert.equal(reverseConnection(edges, 'absent'), edges);
+  const both = [...edges, { id: 'return', source: 'b', target: 'a' }];
+  assert.equal(reverseConnection(both, 'one'), both);
+  assert.equal(reversibleConnectionIds(both).size, 0);
 });

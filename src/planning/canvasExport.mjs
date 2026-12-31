@@ -1,3 +1,4 @@
+import { connectionOffsets, edgeEndpoints } from './connectionGeometry.mjs';
 import { downloadBlob } from '../download.mjs';
 import { pngDimensions } from '../topologyPng.mjs';
 
@@ -94,29 +95,6 @@ function boundsFor(nodes, padding, minWidth, minHeight) {
   };
 }
 
-function edgeEndpoints(source, target) {
-  const sourceCenter = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
-  const targetCenter = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
-  const delta = { x: targetCenter.x - sourceCenter.x, y: targetCenter.y - sourceCenter.y };
-  const sourceScale = Math.min(
-    (source.width / 2) / Math.max(1, Math.abs(delta.x)),
-    (source.height / 2) / Math.max(1, Math.abs(delta.y))
-  );
-  const targetScale = Math.min(
-    (target.width / 2) / Math.max(1, Math.abs(delta.x)),
-    (target.height / 2) / Math.max(1, Math.abs(delta.y))
-  );
-  return {
-    x1: sourceCenter.x + delta.x * sourceScale,
-    y1: sourceCenter.y + delta.y * sourceScale,
-    x2: targetCenter.x - delta.x * targetScale,
-    y2: targetCenter.y - delta.y * targetScale,
-    labelX: (sourceCenter.x + targetCenter.x) / 2,
-    labelY: (sourceCenter.y + targetCenter.y) / 2 - 8
-  };
-}
-
-
 function truncate(value, width, measure) {
   if (measure(value) <= width) return value;
   let result = '';
@@ -178,8 +156,9 @@ export function renderPlanningArchitectureSvg(document, serviceCatalog, options 
   const nameWidth = textWidth(600, 14);
   const serviceWidth = textWidth(600, 11);
   const labelWidth = textWidth(500, 12);
+  const offsets = connectionOffsets(edges);
   const edgeMarkup = edges.map((edge) => {
-    const geometry = edgeEndpoints(nodesById.get(edge.source), nodesById.get(edge.target));
+    const geometry = edgeEndpoints(nodesById.get(edge.source), nodesById.get(edge.target), offsets.get(edge.id));
     const available = Math.abs(geometry.x2 - geometry.x1);
     const width = Math.abs(geometry.y2 - geometry.y1) > 50 ? 160 : Math.max(32, available - 6);
     const label = edge.label && options.showLabels !== false
@@ -221,7 +200,7 @@ export function renderPlanningArchitectureSvg(document, serviceCatalog, options 
       `<text class="node-label">${name}</text></g>`;
   }).join('');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${number(bounds.x)} ${number(bounds.y)} ${number(bounds.width)} ${number(bounds.height)}" width="${number(bounds.width)}" height="${number(bounds.height)}" role="img" aria-labelledby="planning-export-title planning-export-description"><title id="planning-export-title">${escapeSvgText(title)}</title><desc id="planning-export-description">Architecture diagram with ${nodes.length} services and ${edges.length} directed connections.</desc><defs>${iconMarkup.join('')}<marker id="planning-export-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker><style>.edge line{stroke:#64748b;stroke-width:2;fill:none}.edge-label{font:500 12px system-ui,sans-serif;fill:#475569;paint-order:stroke;stroke:${background};stroke-width:5;stroke-linejoin:round}.node-card{stroke:#cbd5e1;stroke-width:1.25}.service-label{font:600 11px system-ui,sans-serif;fill:#64748b}.node-label{font:600 14px system-ui,sans-serif;fill:#172033}</style></defs><rect x="${number(bounds.x)}" y="${number(bounds.y)}" width="${number(bounds.width)}" height="${number(bounds.height)}" fill="${background}"/>${edgeMarkup}${nodeMarkup}</svg>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="${number(bounds.x)} ${number(bounds.y)} ${number(bounds.width)} ${number(bounds.height)}" width="${number(bounds.width)}" height="${number(bounds.height)}" role="img" aria-labelledby="planning-export-title planning-export-description"><title id="planning-export-title">${escapeSvgText(title)}</title><desc id="planning-export-description">Architecture diagram with ${nodes.length} service${nodes.length === 1 ? '' : 's'} and ${edges.length} directed connection${edges.length === 1 ? '' : 's'}.</desc><defs>${iconMarkup.join('')}<marker id="planning-export-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b"/></marker><style>.edge line{stroke:#64748b;stroke-width:2;fill:none}.edge-label{font:500 12px system-ui,sans-serif;fill:#475569;paint-order:stroke;stroke:${background};stroke-width:5;stroke-linejoin:round}.node-card{stroke:#cbd5e1;stroke-width:1.25}.service-label{font:600 11px system-ui,sans-serif;fill:#64748b}.node-label{font:600 14px system-ui,sans-serif;fill:#172033}</style></defs><rect x="${number(bounds.x)}" y="${number(bounds.y)}" width="${number(bounds.width)}" height="${number(bounds.height)}" fill="${background}"/>${edgeMarkup}${nodeMarkup}</svg>`;
 }
 
 export function svgFilename(name) {

@@ -366,6 +366,24 @@ async function transfer() {
   await page.getByRole('dialog').getByRole('button', { name: /^Serverless API/ }).click();
   const api = button('HTTP API architecture node');
   const data = button('App data architecture node');
+  // Clicking a connector should expose and select the source's label field.
+  await api.hover();
+  // SVG does not include stroke width in a horizontal path's bounding box.
+  const line = await page.locator('[data-planning-connection]').first().boundingBox();
+  await page.mouse.click(line.x + line.width / 2, line.y + line.height / 2);
+  const originalLabel = page.getByLabel('Connection label with Request handler');
+  await originalLabel.waitFor();
+  await page.waitForFunction(() => document.activeElement.hasAttribute('data-connection-id'));
+  await originalLabel.fill('Draft');
+  await originalLabel.press('Escape');
+  assert.equal(await originalLabel.inputValue(), 'Invokes');
+  await originalLabel.fill('HTTP request');
+  await originalLabel.press('Enter');
+  await page.locator('foreignObject').getByText('HTTP request').waitFor();
+  await click('Reverse connection with Request handler');
+  await button('From Request handler').waitFor();
+  await click('Undo');
+  await button('To Request handler').waitFor();
   await click('Connect');
   await api.click();
   await data.click();
@@ -409,6 +427,8 @@ async function transfer() {
   await file();
   const withReturn = JSON.parse((await download('Export JSON')).toString());
   assert.equal(withReturn.edges.length, 2, 'Drag to connect adds a reverse link');
+  const arrows = await page.locator('g:has(> [data-planning-connection]) > line').evaluateAll(lines => lines.map(line => line.getAttribute('y1')));
+  assert.notEqual(arrows[0], arrows[1], 'Two directions have distinct paths');
   await page.reload();
   await click('Planner');
   await file();

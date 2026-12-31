@@ -417,3 +417,20 @@ export function mergePlanningGraphs(existingPlan, importedPlan) {
 
   return { nodes, edges };
 }
+
+export function topologyPlanName(context, scope, existingNames = []) {
+  const sample = context.origin === 'sample' || context.sample;
+  const prefix = scope === 'path' ? 'Traced path · ' : scope === 'filtered' || context.filtered ? 'Filtered · ' : '';
+  const region = context.regions?.length > 1 ? context.regions.length + ' regions' : context.region;
+  const source = sample
+    ? context.title || 'Sample topology'
+    : [context.profile, region, context.loadedAt?.slice(0, 10)].filter(Boolean).join(' · ') || 'AWS topology';
+  const base = (prefix + source).slice(0, 120).trimEnd();
+  const taken = new Set(existingNames);
+  let name = base;
+  for (let i = 2; taken.has(name); i++) {
+    const suffix = ' (' + i + ')';
+    name = base.slice(0, 120 - suffix.length).trimEnd() + suffix;
+  }
+  return name;
+}

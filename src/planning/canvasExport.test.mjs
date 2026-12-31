@@ -75,7 +75,7 @@ test('excludes dangling or self-referential edges and uses a neutral fallback fo
     ]
   }, catalog);
 
-  assert.match(svg, /Architecture diagram with 3 services and 1 directed connections\./);
+  assert.match(svg, /Architecture diagram with 3 services and 1 directed connection\./);
   assert.match(svg, /fill="#5b6b82"/);
   assert.equal(svg.includes('ignored'), false);
 });

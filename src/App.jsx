@@ -5,7 +5,7 @@ import { centerNodes } from './planning/selection.mjs';
 import { MAX_TOPOLOGY_BYTES, parseTopologyFile, serializeTopologyFile } from './topologyFile.mjs';
 import { PLANNING_SERVICES, planningServiceByKey } from './planning/services.mjs';
 import { DEFAULT_PLANNING_ZOOM, hasPlanningWork, normalizePlanningDocument } from './planningDocument.mjs';
-import { convertLiveTopologyToPlan, mergePlanningGraphs } from './planning/liveTopology.mjs';
+import { convertLiveTopologyToPlan, mergePlanningGraphs, topologyPlanName } from './planning/liveTopology.mjs';
 import CanvasTools from './CanvasTools.jsx';
 import { mermaidFlowchart } from './mermaid.mjs';
 import { arrangeGraph } from './graphLayout.mjs';
@@ -1114,7 +1114,7 @@ export default function App() {
     startTransition(() => setMode(nextMode));
   }, [mode]);
 
-  const applyLivePlan = useCallback((graph, resetViewport) => {
+  const applyLivePlan = useCallback((graph, resetViewport, name) => {
     let valid;
     try {
       valid = normalizePlanningDocument({ ...planning.planningDocument, ...graph }, PLANNING_SERVICES);
@@ -1122,6 +1122,7 @@ export default function App() {
       setError(`Could not import this topology into Planning: ${error.message}`);
       return;
     }
+    if (name) planning.renameDocument(name);
     planning.setNodes(valid.nodes);
     planning.setEdges(valid.edges);
     pendingFit.current = resetViewport;
@@ -1148,17 +1149,20 @@ export default function App() {
     if (arranged) importedPlan.nodes = centerNodes(arranged);
     const current = planning.planningDocument;
     const saved = planning.lastSavedAt || planning.librarySummaries.some((summary) => summary.id === current.id);
+    const suggestedName = topologyPlanName(topologyContext, scope, [
+      current.name, ...planning.librarySummaries.map(item => item.name)
+    ]);
     if (saved || hasPlanningWork(current)) {
       setPendingPlanImport({
         graph: importedPlan,
-        name: `${scope === 'filtered' ? 'Filtered AWS topology' : 'AWS topology'} · ${new Date(topologyContext.loadedAt).toLocaleString()} · ${topologyContext.profile} · ${topologyContext.region}`,
+        name: suggestedName,
         destination: current.name,
         scope,
         warnAboutHiddenResources: scope === 'full' && hasLiveFilters
       });
       return;
     }
-    applyLivePlan(importedPlan, true);
+    applyLivePlan(importedPlan, true, suggestedName);
   }, [planning, applyLivePlan, filteredTopologyGraph, hasLiveFilters, topologyContext, topologyGraph]);
 
   const finishPlanImport = useCallback((choice) => {
