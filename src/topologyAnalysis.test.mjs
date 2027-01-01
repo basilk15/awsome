@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { connectionGroups, filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
+import { connectionGroups, filterCoverageItems, indexTopology, rankRemovals, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
 import { convertLiveTopologyToPlan } from './planning/liveTopology.mjs';
 import { createPlanningDocument, deserializePlanningDocument, serializePlanningDocument } from './planningDocument.mjs';
 import { resourceInventoryRows } from './resourceInventory.mjs';
@@ -20,6 +20,45 @@ test('removal excludes existing islands and accounts for alternate connections',
   assert.deepEqual(simulateRemoval(index, 'a', 'b'), { detached: ['d', 'e'], retained: 1 });
   assert.deepEqual(simulateRemoval(index, 'a', 'c'), { detached: [], retained: 3 });
   assert.equal(simulateRemoval(index, 'a', 'x'), null);
+});
+
+test('removals rank only connected candidates, including ties, cycles and parallel edges', () => {
+  const graph = indexTopology({
+    nodes: [...'abcdefx'].map(id => ({ data: { id } })),
+    edges: ['ba', 'ab', 'ba', 'bc', 'cb', 'bb', 'bd', 'de', 'eb', 'ef', 'xx']
+      .map(([source, target]) => ({ data: { source, target } }))
+  });
+  assert.deepEqual(rankRemovals(graph, 'a'), [
+    { id: 'b', disconnected: 4 }, { id: 'e', disconnected: 1 },
+    { id: 'c', disconnected: 0 }, { id: 'd', disconnected: 0 }, { id: 'f', disconnected: 0 }
+  ]);
+  assert.deepEqual(rankRemovals(graph, 'x'), []);
+  assert.deepEqual(rankRemovals(graph, 'missing'), []);
+});
+
+test('ranking agrees with individual simulations for every five-node simple graph and anchor', () => {
+  const ids = [...'abcde'];
+  const nodes = ids.map(id => ({ data: { id } }));
+  const pairs = ids.flatMap((source, i) => ids.slice(i + 1).map(target => ({ data: { source, target } })));
+  for (let mask = 0; mask < 2 ** pairs.length; mask++) {
+    const graph = indexTopology({ nodes, edges: pairs.filter((_, i) => mask & (1 << i)) });
+    for (const anchor of ids) {
+      const expected = ids.flatMap(id => {
+        const removal = simulateRemoval(graph, anchor, id);
+        return removal ? [{ id, disconnected: removal.detached.length }] : [];
+      }).sort((a, b) => b.disconnected - a.disconnected);
+      assert.deepEqual(rankRemovals(graph, anchor), expected);
+    }
+  }
+});
+
+test('deep topologies do not require recursion or a detached list for every resource', () => {
+  const nodes = Array.from({ length: 10000 }, (_, i) => ({ data: { id: String(i) } }));
+  const edges = nodes.slice(1).map(({ data }, i) => ({ data: { source: String(i), target: data.id } }));
+  const ranked = rankRemovals(indexTopology({ nodes, edges }), '0');
+  assert.equal(ranked.length, 9999);
+  assert.deepEqual(ranked[0], { id: '1', disconnected: 9998 });
+  assert.deepEqual(ranked.at(-1), { id: '9999', disconnected: 0 });
 });
 
 test('plan coverage scopes imported identities and preserves manual services', () => {

@@ -165,11 +165,87 @@ async function topology() {
   await click('Connection groups');
   await page.getByRole('button', { name: /Virginia VPC and 5 more/ }).click();
   await text('6 of 12 resources · 6 of 12 connections');
+  await click('Analyze');
+  await click('Simulate removal');
+  await text('No single removal disconnects other resources from Virginia VPC.');
+  const ranking = (await download('Download ranking')).toString();
+  assert.match(ranking, /Connected resources tested: 5/);
+  assert.doesNotMatch(ranking, /Ireland/);
   await click('Switch to dark theme');
   await page.reload();
   await button('Switch to light theme').waitFor();
   await page.close();
   console.log('PASS topology, navigation, filters, comparison, path, CSV, PNG and theme');
+}
+
+async function removalRanking() {
+  const page = await openPage(1366, 850);
+  const { click, text, download, fits } = controls(page);
+  await page.keyboard.press('Control+k');
+  await page.getByRole('combobox', { name: 'Search commands and resources' }).fill('Simulate removal');
+  await page.keyboard.press('Enter');
+  const panel = page.getByRole('region', { name: 'Removal impact' });
+  const rows = panel.getByRole('listitem');
+  await panel.waitFor();
+  assert.equal(await rows.count(), 5);
+  assert.match(await rows.first().textContent(), /App subnet.*3 disconnected/);
+  const report = (await download('Download ranking')).toString();
+  assert.match(report, /Connected resources tested: 10/);
+  assert.equal(report.match(/Disconnected resources: 0/g).length, 5);
+  await page.getByLabel('Filter resource choices').fill('orders');
+  await rows.first().getByRole('button').press('Enter');
+  const result = page.getByRole('heading', { name: '3 disconnected · 6 still connected' });
+  await result.waitFor();
+  await page.waitForFunction(() => document.activeElement.tagName === 'H3');
+  assert.equal(await page.getByLabel('Resource to remove').inputValue(), 'subnet-sample-app');
+  assert.match((await download('Download simulation')).toString(), /Removed resource: App subnet/);
+  await click('Show disconnected resources');
+  await text('3 of 11 resources · 2 of 11 connections');
+  await click('Analyze');
+  assert.equal(await panel.locator('[aria-current=true]').count(), 1);
+  await click('Swap resources');
+  await text('6 disconnected · 3 still connected');
+  assert.match((await download('Download ranking')).toString(), /Anchor resource: App subnet/);
+  await click('Canvas');
+  await click('Clear filters');
+
+  // A long chain, duplicate names, and an isolated resource in a partial inventory.
+  const region = 'us-east-1';
+  const nodes = Array.from({ length: 30 }, (_, i) => ({
+    data: { id: 'ec2-' + i, type: 'ec2', label: 'Worker', resourceId: 'shared', region }
+  }));
+  const edges = nodes.slice(1, -1).map(({ data }, i) => ({
+    data: { id: 'link-' + i, source: nodes[i].data.id, target: data.id }
+  }));
+  const scan = { version: 1, id: 'test', region, profile: 'example', capturedAt: 1700000000000,
+    graph: { nodes, edges, regions: [region], warnings: [], coverage: [{ region, incompleteEdges: true }] } };
+  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
+  await picker.setFiles({ name: 'chain.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scan)) });
+  await text('Topology file');
+  await click('Analyze');
+  await click('Simulate removal');
+  const anchor = page.getByLabel('Anchor resource');
+  await anchor.selectOption('ec2-0');
+  await text('Missing connections can change these results.');
+  assert.equal(await rows.count(), 25);
+  const full = (await download('Download ranking')).toString();
+  assert.match(full, /incomplete inventory/);
+  assert.match(full, /Graph ID: ec2-28\n   Disconnected resources: 0/);
+  assert.doesNotMatch(full, /ec2-29/);
+  await click('Switch to dark theme');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: 'Show more removals' }).press('Enter');
+  await rows.nth(25).locator('button:focus').waitFor();
+  assert.equal(await rows.count(), 27);
+  assert.equal(await panel.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  await rows.last().getByRole('button', { name: /ec2-27/ }).click();
+  await text('1 disconnected · 26 still connected');
+  await anchor.selectOption('ec2-29');
+  await text('Worker has no recorded connections to other resources.');
+  assert.equal(await rows.count(), 0);
+  await fits();
+  await page.close();
+  console.log('PASS removal ranking, keyboard simulation, canvas, full report, partial inventory and narrow screens');
 }
 
 async function layoutHistory() {
@@ -619,6 +695,7 @@ try {
   browser = await chromium.launch(process.env.AWSOME_CHROMIUM
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
+  await removalRanking();
   await layoutHistory();
   await plannerResize();
   await planning();

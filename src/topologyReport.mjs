@@ -38,10 +38,9 @@ export function resourceIdentityLines(resource, graphId, identityCounts) {
   return lines;
 }
 
-export function formatRemovalSimulation({ context, regions, anchor, removed, removal, byId, incompleteInventory }) {
-  const identityCounts = countResourceIdentities(byId.values());
+function removalHeader(title, context, regions, incompleteInventory) {
   const lines = [
-    'AWSome removal simulation',
+    title,
     '',
     ...scanMetadata(context, regions),
     '',
@@ -49,6 +48,30 @@ export function formatRemovalSimulation({ context, regions, anchor, removed, rem
     'Traffic, network reachability, and service outages are outside the scope of this simulation.'
   ];
   if (incompleteInventory) lines.push(INCOMPLETE_INVENTORY_NOTICE);
+  return lines;
+}
+
+export function formatRemovalRanking({ context, regions, anchor, ranking, byId, incompleteInventory }) {
+  const identityCounts = countResourceIdentities(byId.values());
+  const lines = removalHeader('AWSome removal ranking', context, regions, incompleteInventory);
+  if (context.origin === 'sample' || context.sample) lines.push('Sample topology.');
+  if (context.filtered) lines.push('Filtered topology file. Only exported relationships are included.');
+  lines.push(
+    '', 'Anchor resource: ' + singleLine(byId.get(anchor).name), ...resourceIdentityLines(byId.get(anchor), anchor, identityCounts),
+    '', 'Connected resources tested: ' + ranking.length,
+    'Each removal is simulated separately. Counts exclude the removed resource and resources already disconnected from the anchor.'
+  );
+  ranking.forEach(({ id, disconnected }, i) => {
+    const resource = byId.get(id);
+    lines.push('', (i + 1) + '. ' + singleLine(resource.name), ...resourceIdentityLines(resource, id, identityCounts),
+      '   Disconnected resources: ' + disconnected);
+  });
+  return lines.join('\n') + '\n';
+}
+
+export function formatRemovalSimulation({ context, regions, anchor, removed, removal, byId, incompleteInventory }) {
+  const identityCounts = countResourceIdentities(byId.values());
+  const lines = removalHeader('AWSome removal simulation', context, regions, incompleteInventory);
 
   const anchorResource = byId.get(anchor);
   const removedResource = byId.get(removed);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { indexTopology, reviewPlan, simulateRemoval } from './topologyAnalysis.mjs';
-import { formatPlanCoverage, formatRemovalSimulation, INCOMPLETE_INVENTORY_NOTICE } from './topologyReport.mjs';
+import { indexTopology, rankRemovals, reviewPlan, simulateRemoval } from './topologyAnalysis.mjs';
+import { formatPlanCoverage, formatRemovalRanking, formatRemovalSimulation, INCOMPLETE_INVENTORY_NOTICE } from './topologyReport.mjs';
 
 const context = { profile: 'production', loadedAt: '2026-12-13T13:21:00.000Z' };
 const regions = ['us-east-1', 'us-west-2'];
@@ -28,6 +28,22 @@ function fixture(rows, edges, warnings = []) {
     }
   };
 }
+
+test('ranking includes all candidates, disambiguates matching IDs, and reports partial sample data', () => {
+  const chain = Array.from({ length: 29 }, (_, i) => resource('node-' + i, 'App\n' + i, 'shared'));
+  const rows = [resource('anchor'), ...chain, resource('island')];
+  const { index } = fixture(rows, chain.map((row, i) => [rows[i].graphId, row.graphId]));
+  const report = formatRemovalRanking({
+    context: { ...context, sample: true, filtered: true }, regions, anchor: 'anchor',
+    ranking: rankRemovals(index, 'anchor'), byId: new Map(rows.map(row => [row.graphId, row])), incompleteInventory: true
+  });
+  assert.ok(report.includes(INCOMPLETE_INVENTORY_NOTICE));
+  assert.match(report, /Sample topology\.\nFiltered topology file\./);
+  assert.match(report, /Connected resources tested: 29/);
+  assert.match(report, /1\. App\\n0\n   Resource ID: shared\n   Region: us-east-1\n   Graph ID: node-0\n   Disconnected resources: 28/);
+  assert.match(report, /29\. App\\n28\n.*\n.*\n   Graph ID: node-28\n   Disconnected resources: 0\n$/);
+  assert.doesNotMatch(report, /island/);
+});
 
 test('exports every newly disconnected resource in simulation order beyond the 25-row display limit', () => {
   const detached = Array.from({ length: 28 }, (_, index) =>

@@ -1,12 +1,13 @@
 import { downloadBlob } from './download.mjs';
 import ResourceComparison from './ResourceComparison.jsx';
 import ConnectionGroups from './ConnectionGroups.jsx';
+import RemovalRanking from './RemovalRanking.jsx';
 import Icon from './Icon.jsx';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import CapturedResourceProperties from './CapturedResourceProperties.jsx';
 import { resourceInventoryRows } from './resourceInventory.mjs';
 import { coverageGroups, filterCoverageItems, indexTopology, reviewPlan, simulateRemoval, tracePath } from './topologyAnalysis.mjs';
-import { formatPlanCoverage, formatRemovalSimulation } from './topologyReport.mjs';
+import { formatPlanCoverage, formatRemovalRanking, formatRemovalSimulation } from './topologyReport.mjs';
 import { isIpTargetRegistration } from './targetRegistration.mjs';
 import { formatTopologyTrace, traceStepCaption } from './topologyTrace.mjs';
 import styles from '../styles/Home.module.css';
@@ -118,6 +119,7 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   const update = patch => setSelection(current => ({ ...current, ...patch }));
   const [filter, setFilter] = useState('');
   const [coverageFilter, setCoverageFilter] = useState('');
+  const simulationHeading = useRef(null);
   const rows = useMemo(() => resourceInventoryRows(graph.nodes, context, services)
     .sort((a, b) => a.name.localeCompare(b.name)), [graph, context, services]);
   const byId = useMemo(() => new Map(rows.map(row => [row.graphId, row])), [rows]);
@@ -139,6 +141,7 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   const coverage = useMemo(() => view === 'plan' ? reviewPlan(rows, plan, context.profile, regions, graph) : null,
     [view, rows, plan, context, regions, graph]);
   const incompleteInventory = graph.warnings?.length > 0;
+  const incompleteCoverage = incompleteInventory || graph.coverage?.some(entry => entry.failed || entry.unavailableTypes?.length || entry.incompleteEdges);
   const resourceType = item => item.type || services[item.liveResourceType]?.heading
     || planningServices.get(item.serviceKey)?.name || item.liveResourceType || item.serviceKey;
   function openPath() {
@@ -150,12 +153,22 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
     downloadText(report, 'awsome-topology-trace.txt');
   }
   function downloadSimulation() {
-    const report = formatRemovalSimulation({ context, regions, anchor: start, removed: end, removal, byId, incompleteInventory });
+    const report = formatRemovalSimulation({ context, regions, anchor: start, removed: end, removal, byId, incompleteInventory: incompleteCoverage });
     downloadText(report, 'awsome-removal-simulation.txt');
   }
+  function downloadRanking(ranking) {
+    const report = formatRemovalRanking({ context, regions, anchor: start, ranking, byId, incompleteInventory: incompleteCoverage });
+    downloadText(report, 'awsome-removal-ranking.txt');
+  }
+  function selectRemoval(id) {
+    update({ end: id });
+    requestAnimationFrame(() => {
+      simulationHeading.current?.focus({ preventScroll: true });
+      simulationHeading.current?.scrollIntoView({ block: 'center' });
+    });
+  }
   function downloadCoverage() {
-    const incomplete = incompleteInventory || graph.coverage?.some(entry => entry.failed || entry.unavailableTypes?.length || entry.incompleteEdges);
-    const report = formatPlanCoverage({ context, regions, plan, rows, coverage, resourceType, incompleteInventory: incomplete });
+    const report = formatPlanCoverage({ context, regions, plan, rows, coverage, resourceType, incompleteInventory: incompleteCoverage });
     downloadText(report, 'awsome-plan-coverage.txt');
   }
   return <section className={styles.analysis} aria-label="Topology analysis">
@@ -169,8 +182,8 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
       {view === 'groups' ? <ConnectionGroups index={index} byId={byId} onShow={onShow}/> : view !== 'plan' ? <>
       <p>{view === 'path' ? 'Find the shortest chain of recorded relationships in the full scan. This does not test network reachability.' :
         view === 'compare' ? 'Compare two resources from the same scan, including properties that appear on only one of them.' :
-        'Follows recorded relationships in either direction. Traffic, reachability, and outages are outside the simulation’s scope.'}</p>
-      <label className={`${styles.analysisField} ${styles.analysisFilter}`}>Filter resources
+        'Choose an anchor to see how many resources each removal would disconnect from it. The simulation follows recorded relationships in both directions. It cannot verify reachability, traffic, or outages.'}</p>
+      <label className={`${styles.analysisField} ${styles.analysisFilter}`}>{view === 'removal' ? 'Filter resource choices' : 'Filter resources'}
         <input type="search" placeholder="Name, type, region or ID" value={filter} onChange={event => setFilter(event.target.value)} autoComplete="off"/>
       </label>
       <div role="status">{query && !matchingRows.length && <p>No resources match the filter.</p>}</div>
@@ -201,8 +214,8 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
           <button type="button" className={styles.secondaryBtn} onClick={downloadTrace}>Download trace</button>
         </div>
       </> : <p role="status">No matching path in this scan.</p>)}
-      {ready && view === 'removal' && (removal ? <>
-        <h3>{removal.detached.length} disconnected · {removal.retained} still connected</h3>
+      {ready && view === 'removal' && (removal ? <section className={styles.simulationResult}>
+        <h3 ref={simulationHeading} tabIndex={-1}>{removal.detached.length} disconnected · {removal.retained} still connected</h3>
         {removal.detached.length + removal.retained > 0 && <meter aria-label="Share of remaining resources disconnected" min={0}
           max={removal.detached.length + removal.retained} value={removal.detached.length}/>}
         <div className={styles.actionsGroup}>
@@ -214,7 +227,10 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
           items={disconnected.items}
           renderItem={resource => <ResourceDisclosure resource={resource} details={nodeById.get(resource.graphId).details}
             caption={disconnected.captions.get(resource.graphId)}/>}/>}
-      </> : <p role="status">The selected resources were already disconnected in this scan.</p>)}
+      </section> : <p role="status">The selected resources were already disconnected in this scan.</p>)}
+      {view === 'removal' && byId.has(start) && <RemovalRanking key={start} index={index} anchor={start} selected={end}
+        byId={byId} captions={pickerCaptions} incompleteInventory={incompleteCoverage}
+        onSelect={selectRemoval} onDownload={downloadRanking}/>}
     </> : <>
       <div className={styles.coverageHeading}><h3>{plan.name}</h3>
         <button type="button" className={styles.secondaryBtn} onClick={downloadCoverage}>Download full coverage</button>

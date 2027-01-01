@@ -68,6 +68,43 @@ export function simulateRemoval(index, anchor, excluded) {
   };
 }
 
+// Count all single-resource cuts in one depth-first walk from the anchor.
+// An explicit stack also handles long chains in imported topology files.
+export function rankRemovals(index, anchor) {
+  if (!index.has(anchor)) return [];
+  const visited = new Map();
+  const stack = [];
+  const ranked = [];
+  function enter(id) {
+    const order = visited.size;
+    visited.set(id, order);
+    stack.push({ id, order, low: order, next: 0, size: 1, disconnected: 0 });
+  }
+
+  enter(anchor);
+  while (stack.length) {
+    const current = stack.at(-1);
+    const neighbors = index.get(current.id);
+    if (current.next < neighbors.length) {
+      const { id } = neighbors[current.next++];
+      if (!visited.has(id)) enter(id);
+      else current.low = Math.min(current.low, visited.get(id));
+      continue;
+    }
+
+    stack.pop();
+    const parent = stack.at(-1);
+    if (!parent) break;
+    ranked.push({ id: current.id, disconnected: current.disconnected });
+    parent.size += current.size;
+    parent.low = Math.min(parent.low, current.low);
+    // Only an edge reaching above the parent can bypass its removal.
+    // Returning to the parent (even by a parallel edge) still counts as a cut.
+    if (current.low >= parent.order) parent.disconnected += current.size;
+  }
+  return ranked.sort((a, b) => b.disconnected - a.disconnected || a.id.localeCompare(b.id));
+}
+
 const identity = (region, id) => JSON.stringify([region, id]);
 const localId = id => splitLiveGraphId(id || '').localId;
 const rowIdentity = row => identity(row.region, localId(row.graphId));
