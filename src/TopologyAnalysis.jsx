@@ -67,9 +67,9 @@ function ResultList({ title, items, description, showCount = true, renderItem, t
   </details>;
 }
 
-function ResourceDisclosure({ resource, details, caption }) {
+function ResourceDisclosure({ resource, details, caption, name = resource.name }) {
   return <details>
-    <summary>{resource.name}{caption && <small>{caption}</small>}</summary>
+    <summary>{name}{caption && <small>{caption}</small>}</summary>
     <dl className={`${styles.detailsList} ${styles.analysisResourceDetails}`}>
       <div><dt>Resource ID</dt><dd>{resource.id}</dd></div>
       <div><dt>Resource type</dt><dd>{resource.type}</dd></div>
@@ -77,6 +77,61 @@ function ResourceDisclosure({ resource, details, caption }) {
       <CapturedResourceProperties details={details} showEmpty/>
     </dl>
   </details>;
+}
+
+function TraceResult({ path, originalPath, exclusions, onChange, start, byId, nodeById, captions, edgeLabel, incomplete, children }) {
+  const heading = useRef(null);
+  const nameCounts = useMemo(() => {
+    const counts = new Map();
+    for (const { name } of byId.values()) counts.set(name, (counts.get(name) || 0) + 1);
+    return counts;
+  }, [byId]);
+  function label(id) {
+    const { name } = byId.get(id);
+    return nameCounts.get(name) > 1 ? [name, captions.get(id)].filter(Boolean).join(' · ') : name;
+  }
+  function changeExclusions(next) {
+    onChange(next);
+    // The activated step or exclusion usually disappears when the trace changes.
+    requestAnimationFrame(() => {
+      heading.current?.focus({ preventScroll: true });
+      heading.current?.scrollIntoView({ block: 'center' });
+    });
+  }
+  return <div className={styles.traceResult}>
+    {exclusions.length > 0 && <div className={styles.traceExclusions} role="group" aria-label="Excluded from trace">
+      <strong>Excluded from trace</strong>
+      {exclusions.map(id => <button type="button" key={id} aria-label={`Include ${label(id)} again`}
+        onClick={() => changeExclusions(exclusions.filter(item => item !== id))}>
+        <span>{label(id)}</span><Icon name="close" size={14}/>
+      </button>)}
+      {exclusions.length > 1 && <button type="button" className={styles.traceReset} onClick={() => changeExclusions([])}>
+        Clear exclusions
+      </button>}
+    </div>}
+    <h3 ref={heading} tabIndex={-1} aria-live="polite" aria-atomic="true">
+      {path ? <>
+        {path.length} relationship{path.length === 1 ? '' : 's'} on this path
+        {exclusions.length > 0 && <span>{path.length === originalPath.length ? 'Same length as the original path'
+          : `${path.length - originalPath.length} more than the original path`}</span>}
+      </> : originalPath ? 'No path found with these exclusions.' : 'No matching path in this scan.'}
+    </h3>
+    {incomplete && <p>Missing connections can change these results.</p>}
+    {path && <>
+      <ol className={styles.pathSteps}>
+        <li key={start}><ResourceDisclosure name={label(start)} resource={byId.get(start)} details={nodeById.get(start).details}/></li>
+        {path.map((step, i) => <li key={step.id}>
+          <ResourceDisclosure name={label(step.id)} resource={byId.get(step.id)} details={nodeById.get(step.id).details}
+            caption={traceStepCaption(step, edgeLabel)}/>
+          {i < path.length - 1 && <button type="button" className={styles.traceExclude}
+            aria-label={`Exclude ${label(step.id)} from trace`} onClick={() => changeExclusions([...exclusions, step.id])}>
+            <Icon name="minus" size={14}/>Exclude
+          </button>}
+        </li>)}
+      </ol>
+      {children}
+    </>}
+  </div>;
 }
 
 function coverageZone(item) {
@@ -115,7 +170,7 @@ function CoverageResults({ coverage, filter, setFilter, resourceType }) {
 }
 
 export default function TopologyAnalysis({ graph, context, regions, services, planningServices, plan, selection, setSelection, onShow, onInspect, onPlan, planDisabled, edgeLabel }) {
-  const { view = 'path', start = '', end = '', directed = false } = selection || {};
+  const { view = 'path', start = '', end = '', directed = false, exclusions = [] } = selection || {};
   const update = patch => setSelection(current => ({ ...current, ...patch }));
   const [filter, setFilter] = useState('');
   const [coverageFilter, setCoverageFilter] = useState('');
@@ -130,8 +185,10 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
     [name, id, type, region, targetAvailabilityZone].some(value => String(value ?? '').toLowerCase().includes(query))) : rows, [rows, query]);
   const index = useMemo(() => indexTopology(graph), [graph]);
   const ready = byId.has(start) && byId.has(end) && start !== end;
-  const path = useMemo(() => ready && view === 'path' ? tracePath(index, start, end, directed) : null,
+  const originalPath = useMemo(() => ready && view === 'path' ? tracePath(index, start, end, directed) : null,
     [index, start, end, directed, ready, view]);
+  const path = useMemo(() => originalPath && exclusions.length ? tracePath(index, start, end, directed, exclusions) : originalPath,
+    [originalPath, index, start, end, directed, exclusions]);
   const removal = useMemo(() => ready && view === 'removal' ? simulateRemoval(index, start, end) : null,
     [index, start, end, ready, view]);
   const disconnected = useMemo(() => {
@@ -140,16 +197,19 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
   }, [removal, byId]);
   const coverage = useMemo(() => view === 'plan' ? reviewPlan(rows, plan, context.profile, regions, graph) : null,
     [view, rows, plan, context, regions, graph]);
-  const incompleteInventory = graph.warnings?.length > 0;
-  const incompleteCoverage = incompleteInventory || graph.coverage?.some(entry => entry.failed || entry.unavailableTypes?.length || entry.incompleteEdges);
+  const incompleteCoverage = graph.warnings?.length > 0
+    || graph.coverage?.some(entry => entry.failed || entry.unavailableTypes?.length || entry.incompleteEdges);
   const resourceType = item => item.type || services[item.liveResourceType]?.heading
     || planningServices.get(item.serviceKey)?.name || item.liveResourceType || item.serviceKey;
+  function showPath() {
+    onShow(exclusions.length ? 'Path with exclusions' : 'Traced path', [start, ...path.map(step => step.id)], path.map(step => step.edge));
+  }
   function openPath() {
     const ids = new Set([start, ...path.map(step => step.id)]);
     onPlan('path', { nodes: graph.nodes.filter(({ data }) => ids.has(data.id)), edges: path.map(step => step.edge) });
   }
   function downloadTrace() {
-    const report = formatTopologyTrace({ context, regions, directed, start, path, byId, edgeLabel, incompleteInventory });
+    const report = formatTopologyTrace({ context, regions, directed, start, path, byId, edgeLabel, exclusions, incompleteInventory: incompleteCoverage });
     downloadText(report, 'awsome-topology-trace.txt');
   }
   function downloadSimulation() {
@@ -161,7 +221,7 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
     downloadText(report, 'awsome-removal-ranking.txt');
   }
   function selectRemoval(id) {
-    update({ end: id });
+    update({ end: id, exclusions: [] });
     requestAnimationFrame(() => {
       simulationHeading.current?.focus({ preventScroll: true });
       simulationHeading.current?.scrollIntoView({ block: 'center' });
@@ -189,31 +249,27 @@ export default function TopologyAnalysis({ graph, context, regions, services, pl
       <div role="status">{query && !matchingRows.length && <p>No resources match the filter.</p>}</div>
       <div className={styles.analysisPickers}>
         <ResourcePicker label={view === 'path' ? 'Starting resource' : view === 'compare' ? 'First resource' : 'Anchor resource'} rows={matchingRows}
-          value={start} selectedRow={byId.get(start)} captions={pickerCaptions} onChange={start => update({ start })}/>
+          value={start} selectedRow={byId.get(start)} captions={pickerCaptions} onChange={start => update({ start, exclusions: [] })}/>
         <button type="button" className={styles.secondaryBtn} title="Swap resources" aria-label="Swap resources"
           disabled={!start && !end} onClick={() => update({ start: end, end: start })}><Icon name="compare"/></button>
         <ResourcePicker label={view === 'path' ? 'Destination' : view === 'compare' ? 'Second resource' : 'Resource to remove'} rows={matchingRows}
-          value={end} selectedRow={byId.get(end)} captions={pickerCaptions} onChange={end => update({ end })}/>
+          value={end} selectedRow={byId.get(end)} captions={pickerCaptions} onChange={end => update({ end, exclusions: [] })}/>
       </div>
       {view === 'path' && <label><input type="checkbox" checked={directed} onChange={event => update({ directed: event.target.checked })}/> Follow edge direction only</label>}
       {start && start === end && <p role="status">Choose two different resources.</p>}
       {ready && view === 'compare' && <ResourceComparison left={byId.get(start)} right={byId.get(end)}
         nodeById={nodeById} index={index} context={context} onShow={onShow} onInspect={onInspect}/>}
-      {ready && view === 'path' && (path ? <>
-        <h3>{path.length} relationship{path.length === 1 ? '' : 's'} on this path</h3>
-        <ol className={styles.pathSteps}>
-          <li key={start}><ResourceDisclosure resource={byId.get(start)} details={nodeById.get(start).details}/></li>
-          {path.map(step => <li key={step.id}><ResourceDisclosure resource={byId.get(step.id)}
-            details={nodeById.get(step.id).details} caption={traceStepCaption(step, edgeLabel)}/></li>)}
-        </ol>
+      {ready && view === 'path' && <TraceResult path={path} originalPath={originalPath} start={start}
+        exclusions={exclusions} onChange={exclusions => update({ exclusions })} incomplete={incompleteCoverage}
+        byId={byId} nodeById={nodeById} captions={pickerCaptions} edgeLabel={edgeLabel}>
         <div className={styles.actionsGroup}>
-          <button type="button" className={styles.primaryBtn} onClick={() => onShow('Traced path', [start, ...path.map(step => step.id)], path.map(step => step.edge))}>
+          <button type="button" className={styles.primaryBtn} onClick={showPath}>
             <Icon name="route"/>Show path on canvas
           </button>
           <button type="button" className={styles.secondaryBtn} disabled={planDisabled} onClick={openPath}>Open path in planner</button>
           <button type="button" className={styles.secondaryBtn} onClick={downloadTrace}>Download trace</button>
         </div>
-      </> : <p role="status">No matching path in this scan.</p>)}
+      </TraceResult>}
       {ready && view === 'removal' && (removal ? <section className={styles.simulationResult}>
         <h3 ref={simulationHeading} tabIndex={-1}>{removal.detached.length} disconnected · {removal.retained} still connected</h3>
         {removal.detached.length + removal.retained > 0 && <meter aria-label="Share of remaining resources disconnected" min={0}

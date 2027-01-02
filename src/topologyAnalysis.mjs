@@ -18,7 +18,7 @@ export function indexTopology(graph) {
 
 function traverse(index, start, { directed, excluded, end, maxDepth = Infinity } = {}) {
   const previous = new Map();
-  if (!index.has(start) || start === excluded) return previous;
+  if (!index.has(start) || excluded?.has(start)) return previous;
   const queue = [start];
   previous.set(start, null);
   let depth = 0;
@@ -32,7 +32,7 @@ function traverse(index, start, { directed, excluded, end, maxDepth = Infinity }
     const from = queue[i];
     if (from === end) break;
     for (const step of index.get(from)) {
-      if (step.id === excluded || previous.has(step.id) || (directed && !step.forward)) continue;
+      if (excluded?.has(step.id) || previous.has(step.id) || (directed && !step.forward)) continue;
       previous.set(step.id, { ...step, from });
       queue.push(step.id);
     }
@@ -45,8 +45,8 @@ export function neighborhoodIds(graph, anchor, hops) {
   return new Set(traverse(indexTopology(graph), anchor, { maxDepth: hops }).keys());
 }
 
-export function tracePath(index, start, end, directed) {
-  const previous = traverse(index, start, { end, directed });
+export function tracePath(index, start, end, directed, exclusions) {
+  const previous = traverse(index, start, { end, directed, excluded: exclusions && new Set(exclusions) });
   if (!previous.has(end)) return null;
   const steps = [];
   for (let id = end; id !== start;) {
@@ -61,7 +61,7 @@ export function simulateRemoval(index, anchor, excluded) {
   if (anchor === excluded || !index.has(excluded)) return null;
   const before = traverse(index, anchor);
   if (!before.has(excluded)) return null;
-  const after = traverse(index, anchor, { excluded });
+  const after = traverse(index, anchor, { excluded: new Set([excluded]) });
   return {
     detached: [...before.keys()].filter(id => id !== excluded && !after.has(id)),
     retained: after.size - 1

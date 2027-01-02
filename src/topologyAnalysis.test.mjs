@@ -16,6 +16,22 @@ test('shortest relationship paths respect direction and retain the actual edges'
   assert.equal(tracePath(index, 'a', 'x', false), null);
 });
 
+test('tracing around resources finds the shortest remaining path without changing the graph', () => {
+  const edges = ['ab', 'bf', 'ac', 'dc', 'df', 'ae', 'eg', 'gh', 'hf', 'ca', 'cc']
+    .map(([source, target]) => ({ data: { source, target } }));
+  const graph = indexTopology({ nodes: [...'abcdefgh'].map(id => ({ data: { id } })), edges });
+  const alternate = tracePath(graph, 'a', 'f', false, ['b']);
+  assert.deepEqual(alternate.map(step => step.id), ['c', 'd', 'f']);
+  assert.equal(alternate[1].edge, edges[3]);
+  assert.equal(alternate[1].forward, false);
+  assert.deepEqual(tracePath(graph, 'a', 'f', true, ['b']).map(step => step.id), ['e', 'g', 'h', 'f']);
+  assert.deepEqual(tracePath(graph, 'a', 'f', false, ['b', 'c']).map(step => step.id), ['e', 'g', 'h', 'f']);
+  assert.equal(tracePath(graph, 'a', 'f', false, ['b', 'c', 'e']), null);
+  assert.equal(tracePath(graph, 'a', 'f', false, ['a']), null);
+  assert.equal(tracePath(graph, 'a', 'f', false, ['f']), null);
+  assert.deepEqual(tracePath(graph, 'a', 'f', false).map(step => step.id), ['b', 'f']);
+});
+
 test('removal excludes existing islands and accounts for alternate connections', () => {
   assert.deepEqual(simulateRemoval(index, 'a', 'b'), { detached: ['d', 'e'], retained: 1 });
   assert.deepEqual(simulateRemoval(index, 'a', 'c'), { detached: [], retained: 3 });

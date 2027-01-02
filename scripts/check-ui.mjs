@@ -178,6 +178,92 @@ async function topology() {
   console.log('PASS topology, navigation, filters, comparison, path, CSV, PNG and theme');
 }
 
+async function alternateTraces() {
+  const page = await openPage(1366, 850);
+  const { click, button, text, download, fits } = controls(page);
+  await click('Analyze');
+  const start = page.getByLabel('Starting resource');
+  const end = page.getByLabel('Destination');
+  const excluded = page.getByRole('group', { name: 'Excluded from trace' });
+  await start.selectOption('ec2-sample-api');
+  await end.selectOption('ec2-sample-worker');
+  const original = await download('Download trace');
+  assert.match(original.toString(), /2\. App subnet/);
+  assert.equal(await page.getByRole('button', { name: /^Exclude .* from trace$/ }).count(), 1);
+  await button('Exclude App subnet from trace').press('Enter');
+  await text('Same length as the original path');
+  await page.locator('h3:focus').waitFor();
+  const alternate = (await download('Download trace')).toString();
+  assert.match(alternate, /Excluded: App subnet/);
+  assert.match(alternate, /2\. App access/);
+  await click('Show path on canvas');
+  await text('Path with exclusions');
+  await page.getByText('Export', { exact: true }).click();
+  const { graph } = JSON.parse((await download('Filtered topology JSON')).toString());
+  assert.deepEqual(graph.nodes.map(node => node.data.label).sort(), ['API server', 'App access', 'Queue worker']);
+  assert.deepEqual(graph.edges.map(edge => edge.data.target), ['sg-sample-app-sg', 'sg-sample-app-sg']);
+  await click('Analyze');
+  await excluded.waitFor();
+  await click('Swap resources');
+  await click('Exclude App access from trace');
+  await text('No path found with these exclusions.');
+  for (const action of ['Show path on canvas', 'Open path in planner', 'Download trace']) {
+    assert.equal(await button(action).count(), 0);
+  }
+  await click('Include App subnet again');
+  await button('Exclude App subnet from trace').waitFor();
+  await click('Exclude App subnet from trace');
+  await click('Clear exclusions');
+  await click('Swap resources');
+  assert.deepEqual(await download('Download trace'), original);
+  await click('Exclude App subnet from trace');
+  await page.getByLabel('Follow edge direction only').check();
+  await text('No matching path in this scan.');
+  await page.getByLabel('Follow edge direction only').uncheck();
+  await click('Open path in planner');
+  await page.locator('summary').filter({ hasText: /^File/ }).click();
+  const plan = JSON.parse((await download('Export JSON')).toString());
+  assert.deepEqual(plan.nodes.map(node => node.liveNodeId).sort(), graph.nodes.map(node => node.data.id).sort());
+  assert.equal(plan.edges.length, 2);
+  await click('Topology');
+  await click('Canvas');
+
+  // A longer directed alternative through a resource with the same name and ID.
+  const region = 'us-east-1';
+  const nodes = [...'abcde'].map(id => ({
+    data: { id: 'ec2-' + id, type: 'ec2', label: 'Worker', resourceId: 'shared', region }
+  }));
+  const edges = ['ab', 'be', 'ac', 'cd', 'de'].map(([from, to]) => ({
+    data: { id: from + to, source: 'ec2-' + from, target: 'ec2-' + to }
+  }));
+  const scan = { version: 1, id: 'trace', region, profile: 'demo', capturedAt: 1700000000000,
+    graph: { nodes, edges, regions: [region], warnings: [], coverage: [{ region, incompleteEdges: true }] } };
+  await page.getByLabel('Open topology file').setInputFiles({
+    name: 'trace.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scan))
+  });
+  await text('Topology file');
+  await click('Analyze');
+  await start.selectOption('ec2-a');
+  await end.selectOption('ec2-e');
+  await page.getByLabel('Follow edge direction only').check();
+  await click('Switch to dark theme');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.getByRole('button', { name: /Exclude Worker .*ec2-b from trace/ }).press('Enter');
+  await text('1 more than the original path');
+  await text('Missing connections can change these results.');
+  const report = (await download('Download trace')).toString();
+  assert.match(report, /incomplete inventory/);
+  assert.deepEqual([...report.matchAll(/Graph ID: (\S+)/g)].map(match => match[1]), ['ec2-b', 'ec2-a', 'ec2-c', 'ec2-d', 'ec2-e']);
+  assert.equal(await excluded.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth), true);
+  await fits();
+  await end.selectOption('ec2-b');
+  await text('1 relationship on this path');
+  assert.equal(await excluded.count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^Exclude .* from trace$/ }).count(), 0);
+  await page.close();
+  console.log('PASS alternate traces, exclusions, restoration, canvas, planner, duplicate identities and partial inventory');
+}
+
 async function removalRanking() {
   const page = await openPage(1366, 850);
   const { click, text, download, fits } = controls(page);
@@ -219,8 +305,9 @@ async function removalRanking() {
   }));
   const scan = { version: 1, id: 'test', region, profile: 'example', capturedAt: 1700000000000,
     graph: { nodes, edges, regions: [region], warnings: [], coverage: [{ region, incompleteEdges: true }] } };
-  const [picker] = await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Control+o')]);
-  await picker.setFiles({ name: 'chain.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scan)) });
+  await page.getByLabel('Open topology file').setInputFiles({
+    name: 'chain.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scan))
+  });
   await text('Topology file');
   await click('Analyze');
   await click('Simulate removal');
@@ -695,6 +782,7 @@ try {
   browser = await chromium.launch(process.env.AWSOME_CHROMIUM
     ? { executablePath: process.env.AWSOME_CHROMIUM } : { channel: 'chrome' });
   await topology();
+  await alternateTraces();
   await removalRanking();
   await layoutHistory();
   await plannerResize();

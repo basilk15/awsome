@@ -48,11 +48,17 @@ A filtered file retains its partial status after reopening and re-exporting. Omi
 
 Analysis uses the full loaded topology, including resources hidden by search. The graph reflects AWS configuration. It cannot establish network reachability, observed traffic, or the likelihood of an outage.
 
-- **Trace a path** finds a shortest chain of recorded relationships. Optionally follow edge direction. Swap endpoints, download the trace, show the path on the canvas, or open just that path in Planner.
+- **Trace a path** finds a shortest chain of recorded relationships. Optionally follow edge direction or exclude intermediate resources. Download the trace, show the path on the canvas, or open just that path in Planner.
 - **Compare resources** puts captured properties side by side. Show differences only or export the complete comparison as JSON.
 - **Connection groups** groups resources connected in either direction. Pick a group or show all isolated resources on the canvas.
 - **Simulate removal** ranks resources by how many others would lose their connection to a chosen anchor if each resource were removed on its own. It checks alternate paths in both directions and excludes resources already disconnected from the anchor. **Removal impact** lists the removals that disconnect at least one other resource. Select a row to inspect the affected resources, show them on the canvas, or download that simulation. **Download ranking** includes every connected candidate, even those with zero impact. Missing relationships in partial scans or filtered files can change the ranking.
 - **Review plan coverage** matches imported services to scanned resources by profile, region, resource identity, and registered IP target Availability Zone. Search the results or download full coverage. Unmatched imports with incomplete inventory or uncertain registration identity appear under **Could not verify**. Reimport a scan to capture zone information missing from older plans.
+
+### Find an alternate path
+
+In the **Web application** sample, trace from **API server** to **Queue worker**. Choose **Exclude** beside **App subnet**. The shortest remaining path goes through **App access**. Excluding that resource too leaves no recorded path between the two servers.
+
+Select an excluded name to include it again, or use **Clear exclusions** to restore several at once. Swapping endpoints keeps exclusions. Choosing a new endpoint clears them. Only the displayed path goes to the canvas or Planner. The trace download lists exclusions separately.
 
 ## Scan AWS on desktop
 

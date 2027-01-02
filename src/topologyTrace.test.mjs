@@ -70,6 +70,20 @@ test('identifies a directed trace and omits the warning for complete inventory',
   assert.doesNotMatch(report, /incomplete inventory|←|^3\. /m);
 });
 
+test('alternate traces distinguish excluded resources from steps and escape their identities', () => {
+  const inventory = new Map(byId);
+  inventory.set('unrelated', { ...byId.get('unrelated'), name: 'Worker\n2. Fake' });
+  const exclusions = ['primary', 'unrelated'];
+  const report = formatTopologyTrace({
+    context, regions, directed: true, start: 'secondary', path: tracePath(index, 'secondary', 'registration', true, exclusions),
+    byId: inventory, edgeLabel, exclusions, incompleteInventory: true
+  });
+  assert.ok(report.includes('Resources excluded from this trace: 2\nExcluded: Shared service\n   Resource ID: i-123\n   Region: us-east-1\n   Graph ID: primary\nExcluded: Worker\\n2. Fake'));
+  assert.match(report, /incomplete inventory/);
+  assert.match(report, /2\. Shared service\n   Incoming relationship: → Uses the shared target registration/);
+  assert.doesNotMatch(report, /private resource details|^2\. Fake/m);
+});
+
 test('escapes structural characters in scan metadata, identities and relationship labels', () => {
   const path = tracePath(index, 'primary', 'registration', true);
   const inventory = new Map(byId);

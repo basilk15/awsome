@@ -6,7 +6,7 @@ export function traceStepCaption(step, edgeLabel) {
   return (step.forward ? '→' : '←') + ' ' + edgeLabel(step.edge).data.fullLabel;
 }
 
-export function formatTopologyTrace({ context, regions, directed, start, path, byId, edgeLabel, incompleteInventory }) {
+export function formatTopologyTrace({ context, regions, directed, start, path, byId, edgeLabel, incompleteInventory, exclusions = [] }) {
   const identityCounts = countResourceIdentities(byId.values());
 
   const lines = [
@@ -18,6 +18,13 @@ export function formatTopologyTrace({ context, regions, directed, start, path, b
     'This trace describes recorded configuration relationships. It does not verify network reachability.'
   ];
   if (incompleteInventory) lines.push(INCOMPLETE_INVENTORY_NOTICE);
+  if (exclusions.length) {
+    lines.push('', 'Resources excluded from this trace: ' + exclusions.length);
+    for (const graphId of exclusions) {
+      const resource = byId.get(graphId);
+      lines.push('Excluded: ' + singleLine(resource.name), ...resourceIdentityLines(resource, graphId, identityCounts));
+    }
+  }
   lines.push('', 'Arrows show the recorded edge direction relative to the listed order.');
 
   [start, ...path.map(step => step.id)].forEach((graphId, index) => {
